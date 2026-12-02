@@ -1,0 +1,3 @@
+psycopg2-binary==2.9.13
+pyspark==4.2.0
+pyarrow==26.0.1

@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: nyc-taxi-postgres
+    environment:
+      POSTGRES_DB: nyc_taxi
+      POSTGRES_USER: mahmoud
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?PG_PASSWORD must be set}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:
