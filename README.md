@@ -1,134 +1,300 @@
-# NYC Taxi Analytics – Azure Data Engineering Platform
+# NYC Taxi Analytics – End-to-End Data Engineering Project
 
-An end-to-end Azure batch data engineering project that transforms NYC TLC Yellow Taxi trip records into analytics-ready datasets and a dimensional model in Azure SQL.
+An end-to-end data engineering project built around NYC TLC Yellow Taxi trip records. The project includes two implementations: an Azure-based batch analytics platform and a local, containerized monthly data pipeline.
 
-## Business objectives
+## Project Overview
 
-- Analyze taxi demand by pickup zone, date, and hour.
-- Understand revenue patterns across zones and dates.
-- Compare average trip revenue, duration, and distance.
-- Identify temporal and geographic demand patterns.
+The project transforms raw NYC Yellow Taxi trip records into analytics-ready datasets and a dimensional data warehouse. It supports analysis of taxi demand, revenue, trip performance, and geographic patterns.
+
+### Implementations
+
+| Implementation | Period | Main Technologies |
+|---|---|---|
+| Azure Data Platform | August 2026 | ADLS Gen2, Databricks, PySpark, ADF, Azure SQL |
+| Local Data Pipeline | January–September 2026 | Python, PySpark, Airflow, Docker, PostgreSQL |
+| Analytics | January–September 2026 | Power BI |
 
 ## Architecture
 
+### 1. Azure Implementation
+
 ```text
-NYC TLC Yellow Taxi Parquet + Taxi Zone Lookup CSV
-                         |
-                         v
-             Azure Data Lake Storage Gen2
-                       Bronze
-                         |
-                         v
-              Azure Databricks / PySpark
-                  Cleaning & validation
-                         |
-                         v
-                      Silver
-                         |
-                         v
-                 Gold aggregations
-              Demand / Revenue / Performance
-                         |
-             +-----------+-----------+
-             |                       |
-             v                       v
-       ADLS Gold              Azure Data Factory
-                                     |
-                                     v
-                              Azure SQL Database
-                                Star Schema
-                                     |
-                                     v
-                              Power BI (planned)
+NYC TLC Yellow Taxi Data
+          |
+          v
+Azure Data Lake Storage Gen2
+       Bronze
+          |
+          v
+Azure Databricks / PySpark
+    Cleaning & Validation
+          |
+          v
+        Silver
+          |
+          v
+    Gold Aggregations
+          |
+          v
+   Azure Data Factory
+          |
+          v
+    Azure SQL Database
+      Star Schema
+```
+
+### 2. Local Implementation
+
+```text
+NYC TLC Monthly Parquet Files
+             |
+             v
+       Bronze Layer
+             |
+             v
+      Silver Layer
+   Cleaning & Validation
+             |
+             v
+       Gold Layer
+    Business Aggregations
+             |
+             v
+       PostgreSQL
+     Dimensional Model
+             |
+             v
+         Power BI
+
+       Orchestration:
+        Apache Airflow
+             |
+       Docker Containers
 ```
 
 ## Dataset
 
-Source: NYC Taxi & Limousine Commission (TLC).
+Source: [NYC Taxi & Limousine Commission (TLC)](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)
 
-- Yellow Taxi Trip Records – August 2026.
-- Taxi Zone Lookup.
-- Raw trip dataset: **3,336,716 rows**, **21 columns**.
+- Yellow Taxi Trip Records.
+- Taxi Zone Lookup dataset.
+- Azure implementation: August 2026.
+- Local implementation: January–September 2026.
 
-## Technology stack
+## Technology Stack
 
-- Azure Data Lake Storage Gen2
-- Azure Databricks Serverless
+**Data Engineering**
+- Python
+- SQL
 - Apache Spark / PySpark
+- Parquet
+
+**Cloud**
+- Azure Data Lake Storage Gen2
+- Azure Databricks
 - Azure Data Factory
 - Azure SQL Database
-- Power BI (next milestone)
-- Git and GitHub
 
-## Processing summary
+**Local Infrastructure**
+- Apache Airflow
+- PostgreSQL
+- Docker & Docker Compose
 
-### Bronze
+**Analytics & Development**
+- Power BI
+- Git & GitHub
 
-Stores the source Parquet and Taxi Zone Lookup files in their original form.
+## Azure Implementation Results
 
-### Silver
+### Data Processing
 
-- Standardizes names and types.
-- Derives trip duration, pickup date, and pickup hour.
-- Validates timestamp sequences.
-- Quarantines 3 records with drop-off earlier than pickup.
-- Removes 7 exact duplicate records.
-- Flags suspicious distance and financial values while retaining them for analysis.
-- Final Silver output: **3,336,706 rows**, **32 columns**.
+| Layer | Records |
+|---|---:|
+| Raw Bronze | 3,336,716 |
+| Silver | 3,336,706 |
 
-### Gold
+Silver processing includes:
+- Schema and data type standardization.
+- Trip duration and analytical column derivation.
+- Invalid timestamp quarantine.
+- Exact duplicate removal.
+- Data quality flags for suspicious distance and financial values.
+
+### Gold Aggregations
 
 | Dataset | Rows | Grain |
 |---|---:|---|
-| Demand | 99,579 | Pickup date + hour + pickup zone |
-| Revenue | 7,442 | Pickup date + pickup zone |
-| Trip performance | 7,442 | Pickup date + pickup zone |
+| Demand | 99,579 | Date + Hour + Pickup Zone |
+| Revenue | 7,442 | Date + Pickup Zone |
+| Trip Performance | 7,442 | Date + Pickup Zone |
 
-## Azure SQL star schema
+### Azure SQL Star Schema
 
-| Table | Rows | Grain / purpose |
-|---|---:|---|
-| DimDate | 31 | Calendar dimension |
-| DimZone | 265 | Taxi zone dimension |
-| DimHour | 24 | Hour dimension |
-| FactDailyZoneMetrics | 7,430 | Date + pickup zone |
-| FactHourlyDemand | 99,566 | Date + hour + pickup zone |
+| Table | Rows |
+|---|---:|
+| DimDate | 31 |
+| DimZone | 265 |
+| DimHour | 24 |
+| FactDailyZoneMetrics | 7,430 |
+| FactHourlyDemand | 99,566 |
 
-Both fact tables passed referential-integrity validation with **zero unmatched dimension keys**.
+Both fact tables passed referential-integrity validation with zero unmatched dimension keys.
 
-The Silver and Gold outputs include 15 records outside August 2026; SQL fact loads are scoped to August 2026. This explains the difference between Gold aggregate counts and SQL fact counts.
+## Local Implementation Results
 
-## ADF orchestration
+The local pipeline processes monthly Yellow Taxi data from January through September 2026.
 
-The master pipeline `PL_Master_NYC_Taxi_Analytics` executes these pipelines sequentially:
+### Warehouse Tables
 
-1. `PL_Load_DimDate`
-2. `PL_Load_DimZone`
-3. `PL_Load_DimHour`
-4. `PL_Load_FactDailyZoneMetrics`
-5. `PL_Load_FactHourlyDemand`
+| Table | Rows |
+|---|---:|
+| DimDate | 280 |
+| DimZone | 265 |
+| DimHour | 24 |
+| FactDailyZoneMetrics | 66,022 |
+| FactHourlyDemand | 996,043 |
 
-The latest recorded master run completed successfully. The pipelines currently use a destructive full-refresh strategy; see the runbook before triggering a refresh.
+**Validation results:**
+- Daily and hourly fact tables have unique dimensional grains.
+- Daily and hourly trip totals reconcile to 33,579,370.
+- No invalid dimension references were found in the fact tables.
+
+## Power BI Dashboard
+
+The dashboard provides an analytical view of taxi operations from January to September 2026.
+
+Key metrics and visualizations include:
+- Total Trips
+- Total Revenue
+- Average Revenue per Trip
+- Average Trip Duration
+- Average Trip Distance
+- Hourly Taxi Demand
+- Daily Trips Trend
+- Trips by Borough
+- Top 10 Pickup Zones
+- Revenue by Borough
+- Monthly Revenue and Trips Comparison
+
+## Repository Structure
+
+```text
+.
+├── airflow_home/
+│   └── dags/
+├── pipeline/
+│   ├── bronze/
+│   ├── silver/
+│   ├── gold/
+│   ├── warehouse/
+│   └── validation/
+├── notebooks/
+├── docs/
+├── Data contract/
+├── Dockerfile
+├── docker-compose.yml
+├── load_to_postgres.py
+├── requirements.txt
+└── README.md
+```
+
+## Local Setup & Execution
+
+### Prerequisites
+
+- Python 3.12
+- Docker and Docker Compose
+- Java 17 (for local PySpark execution)
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/MahmoudNashat950/nyc-taxi-analytics.git
+cd nyc-taxi-analytics
+```
+
+### 2. Configure Environment Variables
+
+Set the PostgreSQL password before starting the database:
+
+```bash
+export PG_PASSWORD="your_password"
+```
+
+Configure the pipeline's PostgreSQL connection variables as required by the project configuration. Do not commit credentials or environment files.
+
+### 3. Start PostgreSQL
+
+```bash
+docker compose up -d postgres
+```
+
+### 4. Install Python Dependencies
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 5. Run the Pipeline
+
+Process a specific month:
+
+```bash
+python -m pipeline.run 2026-08
+```
+
+Process the latest unprocessed month:
+
+```bash
+python -m pipeline.run --latest
+```
+
+Process all unprocessed months:
+
+```bash
+python -m pipeline.run --all
+```
+
+Discover and process the latest available remote month:
+
+```bash
+python -m pipeline.run --new
+```
+
+### 6. Orchestration
+
+The local implementation includes an Apache Airflow DAG for orchestrating the pipeline stages. Refer to the project documentation for the Airflow setup and execution details.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
 - [Data Quality Report](docs/data-quality-report.md)
 - [Star Schema](docs/star-schema.md)
-- [ADF Pipeline Runbook](docs/pipeline-runbook.md)
+- [Pipeline Runbook](docs/pipeline-runbook.md)
+- [Silver Data Contract](Data%20contract/data-dictionary/silver-data-contract.md)
 
-## Project status
+## Project Status
 
-- [x] Azure infrastructure and ADLS Gen2
-- [x] Databricks Serverless and managed-identity access
-- [x] Bronze data profiling
-- [x] Silver transformations, validation, deduplication, and quarantine
-- [x] Gold demand, revenue, and trip-performance aggregates
-- [x] Azure SQL dimensions and fact tables
-- [x] ADF child pipelines and master orchestration
-- [x] End-to-end pipeline run and SQL data-integrity validation
-- [ ] Power BI semantic model and dashboard
+- [x] Azure Bronze, Silver, and Gold processing.
+- [x] Azure SQL dimensional model.
+- [x] Azure Data Factory orchestration.
+- [x] Local monthly PySpark pipeline.
+- [x] PostgreSQL dimensional warehouse.
+- [x] Airflow orchestration.
+- [x] Data quality and warehouse validation.
+- [x] Power BI dashboard.
 
-## Security
+## Security & Deployment Notes
 
-Credentials, access keys, and sensitive Azure resource identifiers are intentionally excluded from this repository documentation.
+- No credentials or access keys should be committed to the repository.
+- The local implementation runs using Docker and local services.
+- The Azure implementation is a separate cloud-based implementation.
+- The local implementation is not presented as an Azure deployment.
+
+## Author
+
+**Mahmoud Nashaat**
+
+GitHub: [MahmoudNashat950](https://github.com/MahmoudNashat950)
