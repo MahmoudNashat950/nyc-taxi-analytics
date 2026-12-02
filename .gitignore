@@ -221,3 +221,28 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# NYC Taxi local pipeline
+.env
+.env.*
+!.env.example
+
+# Python environments
+.venv/
+venv/
+airflow_venv/
+
+# Pipeline generated data
+data/*
+!data/.gitkeep
+backups/
+
+# Airflow runtime
+airflow_home/*
+!airflow_home/dags/
+airflow_home/dags/*
+!airflow_home/dags/nyc_taxi_monthly.py
+airflow_home/airflow.db
+
+# Spark
+.sparkStaging/
