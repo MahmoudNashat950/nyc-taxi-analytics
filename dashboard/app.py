@@ -10,7 +10,12 @@ import plotly.graph_objects as go
 import streamlit as st
 from dotenv import load_dotenv
 from openai import APIConnectionError, APIError, AuthenticationError, OpenAI, RateLimitError
-from streamlit.errors import StreamlitSecretNotFoundError
+
+try:
+    from streamlit.errors import StreamlitSecretNotFoundError
+except ImportError:
+    class StreamlitSecretNotFoundError(Exception):
+        pass
 
 from assistant import (
     REPORT_END,
@@ -24,6 +29,40 @@ DATA_DIR: Final = Path(__file__).parent / "data"
 load_dotenv(Path(__file__).parent / ".env", override=False)
 TAXI_YELLOW: Final = "#F4C542"
 NAVY: Final = "#142D4E"
+THEME_CONFIG: Final[dict[str, dict[str, str]]] = {
+    "dark": {
+        "background": "#0B0B0B",
+        "sidebar": "#111111",
+        "card": "#191919",
+        "accent": TAXI_YELLOW,
+        "text": "#F5F5F5",
+        "secondary_text": "#A3A3A3",
+        "border": "#303030",
+        "success": "#22C55E",
+        "error": "#EF4444",
+        "grid": "#303030",
+        "accent_soft": "#332B12",
+        "accent_text": TAXI_YELLOW,
+        "chart_secondary": "#F5F5F5",
+        "color_scheme": "dark",
+    },
+    "light": {
+        "background": "#FFFFFF",
+        "sidebar": "#F6F8FA",
+        "card": "#FFFFFF",
+        "accent": TAXI_YELLOW,
+        "text": "#172033",
+        "secondary_text": "#64748B",
+        "border": "#E5EAF0",
+        "success": "#087848",
+        "error": "#B42318",
+        "grid": "#EEF2F6",
+        "accent_soft": "#FFF8DE",
+        "accent_text": "#94720B",
+        "chart_secondary": NAVY,
+        "color_scheme": "light",
+    },
+}
 
 DATA_FILE_CANDIDATES: Final = {
     "daily": ("factdailyzonemetrics.csv", "factdailyzonemetrics.csv.gz"),
@@ -299,57 +338,107 @@ def _reset_zones_for_borough_change(zones: pd.DataFrame) -> None:
     st.session_state["zone_filter"] = []
 
 
-def _style_figure(figure: go.Figure, height: int = 360) -> go.Figure:
+def _style_figure(
+    figure: go.Figure, theme: dict[str, str], height: int = 360
+) -> go.Figure:
     figure.update_layout(
-        template="plotly_white",
+        template="plotly_dark" if theme["color_scheme"] == "dark" else "plotly_white",
         height=height,
         margin={"l": 16, "r": 12, "t": 20, "b": 20},
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font={"family": "Inter, Segoe UI, sans-serif", "color": "#475569", "size": 12},
+        paper_bgcolor=theme["card"],
+        plot_bgcolor=theme["card"],
+        font={
+            "family": "Inter, Segoe UI, sans-serif",
+            "color": theme["text"],
+            "size": 12,
+        },
+        colorway=[theme["accent"], theme["chart_secondary"]],
         hoverlabel={
-            "bgcolor": NAVY,
-            "font_color": "white",
-            "bordercolor": NAVY,
+            "bgcolor": theme["sidebar"],
+            "font_color": theme["text"],
+            "bordercolor": theme["border"],
         },
         legend={
             "orientation": "h",
             "yanchor": "bottom",
             "y": 1.02,
             "x": 0,
-            "font": {"size": 11},
+            "font": {"size": 11, "color": theme["secondary_text"]},
         },
     )
     figure.update_xaxes(
         showgrid=False,
-        linecolor="#E2E8F0",
+        linecolor=theme["border"],
         zeroline=False,
-        tickfont={"color": "#64748B"},
+        tickfont={"color": theme["secondary_text"]},
+        title_font_color=theme["secondary_text"],
     )
     figure.update_yaxes(
         showgrid=True,
-        gridcolor="#EEF2F6",
-        linecolor="#E2E8F0",
+        gridcolor=theme["grid"],
+        linecolor=theme["border"],
         zeroline=False,
         tickformat=",.0f",
-        tickfont={"color": "#64748B"},
+        tickfont={"color": theme["secondary_text"]},
+        title_font_color=theme["secondary_text"],
     )
     return figure
 
 
-def _show_plot(figure: go.Figure, key: str) -> None:
+def _show_plot(figure: go.Figure, key: str, theme: dict[str, str]) -> None:
     st.plotly_chart(
-        _style_figure(figure),
+        _style_figure(figure, theme),
         width="stretch",
+        theme=None,
         config={"displayModeBar": False, "responsive": True},
         key=key,
     )
+
+
+def _style_dataframe(
+    frame: pd.DataFrame, theme: dict[str, str]
+) -> Any:
+    return frame.style.set_table_styles(
+        [
+            {
+                "selector": "table",
+                "props": [
+                    ("background-color", theme["card"]),
+                    ("color", theme["text"]),
+                    ("border-color", theme["border"]),
+                ],
+            },
+            {
+                "selector": "th",
+                "props": [
+                    ("background-color", theme["sidebar"]),
+                    ("color", theme["text"]),
+                    ("border-color", theme["border"]),
+                ],
+            },
+            {
+                "selector": "td",
+                "props": [("border-color", theme["border"])],
+            },
+        ]
+    )
+
+
+def _render_dataframe(frame: pd.DataFrame, theme: dict[str, str]) -> None:
+    styled_frame = _style_dataframe(frame, theme)
+    max_elements = pd.get_option("styler.render.max_elements")
+    if frame.size > max_elements:
+        with pd.option_context("styler.render.max_elements", frame.size):
+            st.dataframe(styled_frame, hide_index=True, width="stretch")
+        return
+    st.dataframe(styled_frame, hide_index=True, width="stretch")
 
 
 def _render_overview(
     filtered_daily: pd.DataFrame,
     start_date: date,
     end_date: date,
+    theme: dict[str, str],
 ) -> None:
     st.markdown("### Revenue and demand")
     st.caption("Monthly revenue and daily pickup volume for the selected period.")
@@ -382,7 +471,7 @@ def _render_overview(
                 title_text="Revenue (USD)", tickprefix="$", tickformat=",.0f"
             )
             revenue_figure.update_xaxes(title_text="")
-            _show_plot(revenue_figure, "monthly_revenue")
+            _show_plot(revenue_figure, "monthly_revenue", theme)
 
     with chart_columns[1]:
         with st.container(border=True):
@@ -401,7 +490,7 @@ def _render_overview(
                 x="date",
                 y="trips",
                 markers=False,
-                color_discrete_sequence=[NAVY],
+                color_discrete_sequence=[theme["chart_secondary"]],
                 labels={"date": "Pickup date", "trips": "Trips"},
             )
             figure.update_traces(
@@ -410,10 +499,14 @@ def _render_overview(
             )
             figure.update_yaxes(title_text="Trips", tickformat=",.0f")
             figure.update_xaxes(title_text="", tickformat="%b %d")
-            _show_plot(figure, "daily_trips_trend")
+            _show_plot(figure, "daily_trips_trend", theme)
 
 
-def _render_demand(filtered_hourly: pd.DataFrame, hours: pd.DataFrame) -> None:
+def _render_demand(
+    filtered_hourly: pd.DataFrame,
+    hours: pd.DataFrame,
+    theme: dict[str, str],
+) -> None:
     st.markdown("### Demand by hour")
     st.caption("All pickup trips are grouped by local pickup hour.")
     with st.container(border=True):
@@ -444,10 +537,12 @@ def _render_demand(filtered_hourly: pd.DataFrame, hours: pd.DataFrame) -> None:
         )
         figure.update_yaxes(title_text="Trips", tickformat=",.0f")
         figure.update_xaxes(title_text="Hour of day")
-        _show_plot(figure, "hourly_demand")
+        _show_plot(figure, "hourly_demand", theme)
 
 
-def _render_geography(filtered_daily: pd.DataFrame) -> None:
+def _render_geography(
+    filtered_daily: pd.DataFrame, theme: dict[str, str]
+) -> None:
     st.markdown("### Pickup activity by geography")
     st.caption("Trip volume and revenue attributed to pickup boroughs and zones.")
     borough_trips = (
@@ -483,7 +578,7 @@ def _render_geography(filtered_daily: pd.DataFrame) -> None:
             )
             borough_figure.update_xaxes(title_text="Trips", tickformat=",.0f")
             borough_figure.update_yaxes(title_text="", showgrid=False)
-            _show_plot(borough_figure, "borough_trips")
+            _show_plot(borough_figure, "borough_trips", theme)
 
     with right:
         with st.container(border=True):
@@ -493,7 +588,7 @@ def _render_geography(filtered_daily: pd.DataFrame) -> None:
                 x="total_trips",
                 y="pickup_zone",
                 orientation="h",
-                color_discrete_sequence=[NAVY],
+                color_discrete_sequence=[theme["chart_secondary"]],
                 labels={"pickup_zone": "Pickup zone", "total_trips": "Trips"},
             )
             zone_figure.update_traces(
@@ -501,7 +596,7 @@ def _render_geography(filtered_daily: pd.DataFrame) -> None:
             )
             zone_figure.update_xaxes(title_text="Trips", tickformat=",.0f")
             zone_figure.update_yaxes(title_text="", showgrid=False)
-            _show_plot(zone_figure, "top_pickup_zones")
+            _show_plot(zone_figure, "top_pickup_zones", theme)
 
     revenue_by_borough = (
         filtered_daily.groupby("borough", as_index=False)["total_revenue"]
@@ -525,7 +620,7 @@ def _render_geography(filtered_daily: pd.DataFrame) -> None:
             title_text="Revenue (USD)", tickprefix="$", tickformat=",.0f"
         )
         revenue_figure.update_yaxes(title_text="", showgrid=False)
-        _show_plot(revenue_figure, "revenue_by_borough")
+        _show_plot(revenue_figure, "revenue_by_borough", theme)
 
 
 def _render_empty_state() -> None:
@@ -767,7 +862,10 @@ def _render_about() -> None:
 
 
 def _render_assistant_evidence(
-    evidence: dict[str, Any], scope: str, key_suffix: str
+    evidence: dict[str, Any],
+    scope: str,
+    key_suffix: str,
+    theme: dict[str, str],
 ) -> None:
     with st.expander("Calculation and supporting data"):
         calculation = evidence.get("calculation")
@@ -788,7 +886,7 @@ def _render_assistant_evidence(
                 monthly_frame,
                 x="month",
                 y="total_revenue",
-                color_discrete_sequence=[TAXI_YELLOW],
+                color_discrete_sequence=[theme["accent"]],
                 labels={"month": "Month", "total_revenue": "Revenue (USD)"},
             )
             revenue_chart.update_traces(
@@ -798,8 +896,12 @@ def _render_assistant_evidence(
                 title_text="Revenue (USD)", tickprefix="$", tickformat=",.0f"
             )
             revenue_chart.update_xaxes(title_text="")
-            _show_plot(revenue_chart, f"assistant_monthly_revenue_{key_suffix}")
-            st.dataframe(monthly_frame, hide_index=True, width="stretch")
+            _show_plot(
+                revenue_chart,
+                f"assistant_monthly_revenue_{key_suffix}",
+                theme,
+            )
+            _render_dataframe(monthly_frame, theme)
             return
 
         table_keys = (
@@ -815,7 +917,7 @@ def _render_assistant_evidence(
             records = evidence.get(key)
             if isinstance(records, list) and records:
                 st.markdown(f"**{title}**")
-                st.dataframe(pd.DataFrame(records), hide_index=True, width="stretch")
+                _render_dataframe(pd.DataFrame(records), theme)
                 rendered_keys.add(key)
 
         if "definitions" in evidence:
@@ -823,7 +925,7 @@ def _render_assistant_evidence(
                 {"Metric": name.replace("_", " ").title(), "Definition": definition}
                 for name, definition in evidence["definitions"].items()
             ]
-            st.dataframe(pd.DataFrame(definitions), hide_index=True, width="stretch")
+            _render_dataframe(pd.DataFrame(definitions), theme)
 
         if "tables" in evidence:
             table_rows = [
@@ -834,7 +936,7 @@ def _render_assistant_evidence(
                 }
                 for table in evidence["tables"]
             ]
-            st.dataframe(pd.DataFrame(table_rows), hide_index=True, width="stretch")
+            _render_dataframe(pd.DataFrame(table_rows), theme)
             st.markdown("**Relationships**")
             for relationship in evidence.get("relationships", []):
                 st.markdown(f"- `{relationship}`")
@@ -857,12 +959,14 @@ def _render_assistant_evidence(
                 else:
                     scalar_values[label] = str(value)
             if scalar_values:
-                st.dataframe(
+                _render_dataframe(
                     pd.DataFrame(
-                        [{"Check / measure": key, "Result": value} for key, value in scalar_values.items()]
+                        [
+                            {"Check / measure": key, "Result": value}
+                            for key, value in scalar_values.items()
+                        ]
                     ),
-                    hide_index=True,
-                    width="stretch",
+                    theme,
                 )
             if evidence.get("message"):
                 st.info(evidence["message"])
@@ -876,6 +980,7 @@ def _render_assistant(
     zones: pd.DataFrame,
     hours: pd.DataFrame,
     scope: str,
+    theme: dict[str, str],
 ) -> None:
     st.markdown("### Ask your warehouse")
     st.caption(
@@ -933,6 +1038,7 @@ def _render_assistant(
                     message["evidence"],
                     message.get("scope", scope),
                     f"history_{index}",
+                    theme,
                 )
 
     question = selected_prompt or st.chat_input(
@@ -1004,6 +1110,7 @@ def _render_assistant(
                 evidence,
                 scope,
                 f"latest_{len(st.session_state['ai_assistant_messages'])}",
+                theme,
             )
 def _get_groq_api_key() -> str | None:
     api_key = os.getenv("GROQ_API_KEY", "").strip()
@@ -1038,58 +1145,162 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="expanded",
     )
+    st.session_state.setdefault("dark_mode", True)
+    theme = THEME_CONFIG["dark" if st.session_state["dark_mode"] else "light"]
+    css_theme_variables = {
+        "app-bg": theme["background"],
+        "sidebar-bg": theme["sidebar"],
+        "card-bg": theme["card"],
+        "accent": theme["accent"],
+        "main-text": theme["text"],
+        "secondary-text": theme["secondary_text"],
+        "border-color": theme["border"],
+        "success-color": theme["success"],
+        "error-color": theme["error"],
+        "grid-color": theme["grid"],
+        "accent-soft": theme["accent_soft"],
+        "accent-text": theme["accent_text"],
+        "color-scheme": theme["color_scheme"],
+    }
+    st.markdown(
+        "<style>:root {\n"
+        + "\n".join(
+            f"    --{name}: {value};"
+            for name, value in css_theme_variables.items()
+        )
+        + "\n}</style>",
+        unsafe_allow_html=True,
+    )
     st.markdown(
         """
         <style>
         :root {
-            --taxi-yellow: #F4C542;
-            --taxi-navy: #142D4E;
-            --taxi-ink: #172033;
-            --taxi-muted: #64748B;
-            --taxi-border: #E5EAF0;
+            color-scheme: var(--color-scheme);
         }
-        h1, h2, h3, h4 {
-            color: var(--taxi-ink);
+        html, body, .stApp {
+            background: var(--app-bg);
+            color: var(--main-text);
+        }
+        [data-testid="stAppViewContainer"],
+        [data-testid="stMain"] {
+            background: var(--app-bg);
+        }
+        [data-testid="stSidebar"] {
+            background: var(--sidebar-bg);
+            border-right: 1px solid var(--border-color);
+        }
+        [data-testid="stHeader"] {
+            background: var(--app-bg);
+        }
+        .stApp h1, .stApp h2, .stApp h3, .stApp h4 {
+            color: var(--main-text);
             letter-spacing: -0.025em;
         }
+        .stApp p, .stApp li, .stApp label,
+        .stApp [data-testid="stCaptionContainer"],
+        .stApp [data-testid="stMarkdownContainer"] {
+            color: var(--main-text);
+        }
+        .stApp [data-testid="stCaptionContainer"] {
+            color: var(--secondary-text);
+        }
+        .stApp [data-testid="stMetricLabel"],
+        .stApp [data-testid="stMetricDelta"] {
+            color: var(--secondary-text);
+        }
+        [data-testid="stExpander"] {
+            background: var(--card-bg);
+            border-color: var(--border-color);
+        }
+        [data-testid="stExpander"] summary,
+        [data-testid="stExpander"] summary p {
+            color: var(--main-text);
+        }
+        [data-testid="stChatMessage"] {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+        }
+        [data-testid="stDataFrame"] {
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+        }
+        [data-testid="stAlert"] {
+            background: var(--card-bg);
+            border-color: var(--border-color);
+            color: var(--main-text);
+        }
+        .stApp button {
+            background-color: var(--card-bg);
+            color: var(--main-text);
+            border-color: var(--border-color);
+        }
+        .stApp button:hover {
+            background-color: var(--accent-soft);
+            color: var(--main-text);
+            border-color: var(--accent);
+        }
+        [data-testid="stChatInput"] textarea {
+            background-color: var(--card-bg);
+            color: var(--main-text);
+            border-color: var(--border-color);
+        }
+        .stApp [data-baseweb="select"] > div,
+        .stApp [data-baseweb="input"] > div,
+        .stApp [data-baseweb="textarea"] > div,
+        .stApp input, .stApp textarea {
+            background-color: var(--card-bg);
+            color: var(--main-text);
+            border-color: var(--border-color);
+        }
+        .stApp [data-baseweb="tag"] {
+            background-color: var(--accent-soft);
+            color: var(--main-text);
+        }
+        .stApp [data-baseweb="popover"],
+        .stApp [data-baseweb="menu"] {
+            background-color: var(--card-bg);
+            color: var(--main-text);
+            border-color: var(--border-color);
+        }
         .brand-lockup {
-            border: 1px solid var(--taxi-border);
+            border: 1px solid var(--border-color);
             border-radius: 14px;
-            background: white;
+            background: var(--card-bg);
             padding: 16px;
             margin: 4px 0 18px;
         }
         .brand-title {
-            color: var(--taxi-navy);
+            color: var(--main-text);
             font-size: 1.12rem;
             font-weight: 750;
             letter-spacing: -0.02em;
         }
         .brand-title span {
-            border-bottom: 3px solid var(--taxi-yellow);
+            border-bottom: 3px solid var(--accent);
         }
         .brand-caption {
-            color: var(--taxi-muted);
+            color: var(--secondary-text);
             font-size: 0.78rem;
             margin-top: 3px;
         }
         .page-heading { margin: 0 0 0.35rem; }
         .page-eyebrow {
-            color: #94720B;
+            color: var(--accent-text);
             font-size: 0.72rem;
             font-weight: 750;
             letter-spacing: 0.12em;
             margin-bottom: 0.35rem;
         }
         .page-title {
-            color: var(--taxi-ink);
+            color: var(--main-text);
             font-size: clamp(1.7rem, 3vw, 2.25rem);
             font-weight: 730;
             letter-spacing: -0.045em;
             line-height: 1.2;
         }
         .page-subtitle {
-            color: var(--taxi-muted);
+            color: var(--secondary-text);
             font-size: 0.98rem;
             margin-top: 0.4rem;
         }
@@ -1100,9 +1311,9 @@ def main() -> None:
             margin: 1.1rem 0 1.4rem;
         }
         .kpi-card {
-            background: white;
-            border: 1px solid var(--taxi-border);
-            border-top: 3px solid var(--taxi-yellow);
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-top: 3px solid var(--accent);
             border-radius: 13px;
             min-width: 0;
             padding: 15px 16px 14px;
@@ -1114,15 +1325,15 @@ def main() -> None:
             gap: 0.5rem;
         }
         .kpi-label {
-            color: var(--taxi-muted);
+            color: var(--secondary-text);
             font-size: 0.78rem;
             font-weight: 620;
         }
         .kpi-icon {
             align-items: center;
-            background: #FFF8DE;
+            background: var(--accent-soft);
             border-radius: 8px;
-            color: var(--taxi-navy);
+            color: var(--accent-text);
             display: inline-flex;
             font-size: 1rem;
             height: 30px;
@@ -1130,7 +1341,7 @@ def main() -> None:
             width: 30px;
         }
         .kpi-value {
-            color: var(--taxi-navy);
+            color: var(--main-text);
             font-size: clamp(1.15rem, 1.8vw, 1.55rem);
             font-weight: 740;
             letter-spacing: -0.035em;
@@ -1138,21 +1349,21 @@ def main() -> None:
             overflow-wrap: anywhere;
         }
         .kpi-note {
-            color: #7A8798;
+            color: var(--secondary-text);
             font-size: 0.7rem;
             line-height: 1.4;
             margin-top: 0.4rem;
         }
         .quality-list {
-            background: white;
-            border: 1px solid var(--taxi-border);
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
             border-radius: 13px;
             margin: 0.8rem 0 1.2rem;
             overflow: hidden;
         }
         .quality-check {
             align-items: center;
-            border-bottom: 1px solid #EEF2F6;
+            border-bottom: 1px solid var(--border-color);
             display: flex;
             gap: 0.75rem;
             padding: 13px 16px;
@@ -1164,28 +1375,28 @@ def main() -> None:
             height: 9px;
             width: 9px;
         }
-        .quality-dot.passed { background: #16A36A; }
-        .quality-dot.failed { background: #D34545; }
-        .quality-title { color: var(--taxi-ink); font-size: 0.88rem; font-weight: 650; }
-        .quality-description { color: var(--taxi-muted); font-size: 0.75rem; }
+        .quality-dot.passed { background: var(--success-color); }
+        .quality-dot.failed { background: var(--error-color); }
+        .quality-title { color: var(--main-text); font-size: 0.88rem; font-weight: 650; }
+        .quality-description { color: var(--secondary-text); font-size: 0.75rem; }
         .quality-status {
             font-size: 0.75rem;
             font-weight: 700;
             margin-left: auto;
         }
-        .quality-status.passed { color: #087848; }
-        .quality-status.failed { color: #B42318; }
+        .quality-status.passed { color: var(--success-color); }
+        .quality-status.failed { color: var(--error-color); }
         .empty-state {
-            background: white;
-            border: 1px dashed #CBD5E1;
+            background: var(--card-bg);
+            border: 1px dashed var(--border-color);
             border-radius: 14px;
             margin: 1.25rem 0;
             padding: 2rem 1rem;
             text-align: center;
         }
-        .empty-icon { color: #94720B; font-size: 1.8rem; }
+        .empty-icon { color: var(--accent-text); font-size: 1.8rem; }
         .empty-state h3 { font-size: 1.15rem; margin: 0.5rem 0 0.25rem; }
-        .empty-state p { color: var(--taxi-muted); margin: 0; }
+        .empty-state p { color: var(--secondary-text); margin: 0; }
         @media (max-width: 1050px) {
             .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         }
@@ -1215,6 +1426,11 @@ def main() -> None:
         </div>
         """),
         unsafe_allow_html=True,
+    )
+    st.sidebar.toggle(
+        "Dark mode",
+        key="dark_mode",
+        help="Switch between the dark and light dashboard themes.",
     )
     pages = ("Dashboard", "AI Assistant", "Data Quality", "About / Data Sources")
     page = st.sidebar.radio(
@@ -1385,11 +1601,11 @@ def main() -> None:
                     average_duration,
                     average_distance,
                 )
-                _render_overview(filtered_daily, start_date, end_date)
+                _render_overview(filtered_daily, start_date, end_date, theme)
             elif dashboard_view == "Demand":
-                _render_demand(filtered_hourly, hours)
+                _render_demand(filtered_hourly, hours, theme)
             else:
-                _render_geography(filtered_daily)
+                _render_geography(filtered_daily, theme)
 
             with st.expander("View filtered daily-zone records"):
                 display_columns = [
@@ -1401,12 +1617,11 @@ def main() -> None:
                     "avg_trip_duration",
                     "avg_trip_distance",
                 ]
-                st.dataframe(
+                _render_dataframe(
                     filtered_daily[display_columns].sort_values(
                         ["date", "total_trips"], ascending=[False, False]
                     ),
-                    width="stretch",
-                    hide_index=True,
+                    theme,
                 )
                 st.download_button(
                     "Download filtered data",
@@ -1430,6 +1645,7 @@ def main() -> None:
             zones,
             hours,
             scope,
+            theme,
         )
     elif page == "Data Quality":
         _render_data_quality(daily, hourly, zones, hours)

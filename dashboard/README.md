@@ -13,6 +13,8 @@ separate Azure August-only SQL staging exports.
   pickup zones, and revenue by borough.
 - Shared pickup-date, borough, and pickup-zone filters with a compact all-zones
   toggle and reset, retained across all pages.
+- Persistent light/dark theme toggle, defaulting to the NYC Taxi yellow-on-black
+  dark theme.
 - Responsive layouts for charts and KPI cards, plus filtered daily-zone records
   and CSV download.
 - Data quality status for fact grains, dimension joins, and daily/hourly
