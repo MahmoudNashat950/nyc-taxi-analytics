@@ -1,7 +1,8 @@
 from datetime import date
 import os
 from pathlib import Path
-from typing import Final
+from textwrap import dedent
+from typing import Any, Final
 
 import pandas as pd
 import plotly.express as px
@@ -294,31 +295,44 @@ def _format_weighted(value: float | None, suffix: str) -> str:
 
 
 def _reset_zones_for_borough_change(zones: pd.DataFrame) -> None:
-    boroughs = st.session_state.get("borough_filter", [])
-    location_ids = zones.loc[
-        zones["borough"].isin(boroughs), "location_id"
-    ].astype(int)
-    st.session_state["zone_filter"] = location_ids.tolist()
+    st.session_state["all_zones_filter"] = True
+    st.session_state["zone_filter"] = []
 
 
 def _style_figure(figure: go.Figure, height: int = 360) -> go.Figure:
     figure.update_layout(
         template="plotly_white",
         height=height,
-        margin={"l": 12, "r": 12, "t": 28, "b": 12},
-        paper_bgcolor="white",
-        plot_bgcolor="white",
-        font={"family": "Inter, Segoe UI, sans-serif", "color": NAVY, "size": 12},
-        hoverlabel={"bgcolor": NAVY, "font_color": "white"},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0},
+        margin={"l": 16, "r": 12, "t": 20, "b": 20},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"family": "Inter, Segoe UI, sans-serif", "color": "#475569", "size": 12},
+        hoverlabel={
+            "bgcolor": NAVY,
+            "font_color": "white",
+            "bordercolor": NAVY,
+        },
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "x": 0,
+            "font": {"size": 11},
+        },
     )
-    figure.update_xaxes(showgrid=False, linecolor="#D9E1E8", zeroline=False)
+    figure.update_xaxes(
+        showgrid=False,
+        linecolor="#E2E8F0",
+        zeroline=False,
+        tickfont={"color": "#64748B"},
+    )
     figure.update_yaxes(
         showgrid=True,
-        gridcolor="#E9EEF3",
-        linecolor="#D9E1E8",
+        gridcolor="#EEF2F6",
+        linecolor="#E2E8F0",
         zeroline=False,
         tickformat=",.0f",
+        tickfont={"color": "#64748B"},
     )
     return figure
 
@@ -337,68 +351,109 @@ def _render_overview(
     start_date: date,
     end_date: date,
 ) -> None:
-    st.subheader("Daily trips")
-    trips_by_date = filtered_daily.groupby("date")["total_trips"].sum()
-    calendar = pd.date_range(start_date, end_date, freq="D")
-    trend = trips_by_date.reindex(calendar, fill_value=0).rename_axis("date").reset_index()
-    trend = trend.rename(columns={"total_trips": "trips"})
+    st.markdown("### Revenue and demand")
+    st.caption("Monthly revenue and daily pickup volume for the selected period.")
 
-    figure = px.line(
-        trend,
-        x="date",
-        y="trips",
-        markers=False,
-        color_discrete_sequence=[NAVY],
-        labels={"date": "Pickup date", "trips": "Trips"},
-        custom_data=["trips"],
+    chart_columns = st.columns([1, 1.35], gap="large")
+    revenue_by_month = (
+        filtered_daily.assign(month=filtered_daily["date"].dt.to_period("M"))
+        .groupby("month")["total_revenue"]
+        .sum()
+        .sort_index()
+        .rename_axis("month")
+        .reset_index()
     )
-    figure.update_traces(
-        line={"width": 2.5},
-        hovertemplate="%{x|%b %d, %Y}<br>Trips: %{y:,.0f}<extra></extra>",
-    )
-    figure.update_yaxes(title_text="Trips", tickformat=",.0f")
-    figure.update_xaxes(title_text="Pickup date", tickformat="%b %d")
-    _show_plot(figure, "daily_trips_trend")
+    revenue_by_month["month_label"] = revenue_by_month["month"].dt.strftime("%b %Y")
+    with chart_columns[0]:
+        with st.container(border=True):
+            st.markdown("#### Monthly revenue")
+            st.caption("Sum of daily-zone revenue, by calendar month.")
+            revenue_figure = px.bar(
+                revenue_by_month,
+                x="month_label",
+                y="total_revenue",
+                color_discrete_sequence=[TAXI_YELLOW],
+                labels={"month_label": "Month", "total_revenue": "Revenue (USD)"},
+            )
+            revenue_figure.update_traces(
+                hovertemplate="%{x}<br>Revenue: $%{y:,.2f}<extra></extra>"
+            )
+            revenue_figure.update_yaxes(
+                title_text="Revenue (USD)", tickprefix="$", tickformat=",.0f"
+            )
+            revenue_figure.update_xaxes(title_text="")
+            _show_plot(revenue_figure, "monthly_revenue")
+
+    with chart_columns[1]:
+        with st.container(border=True):
+            st.markdown("#### Daily trips")
+            st.caption("Pickup activity by day across the selected reporting period.")
+            trips_by_date = filtered_daily.groupby("date")["total_trips"].sum()
+            calendar = pd.date_range(start_date, end_date, freq="D")
+            trend = (
+                trips_by_date.reindex(calendar, fill_value=0)
+                .rename_axis("date")
+                .reset_index()
+                .rename(columns={"total_trips": "trips"})
+            )
+            figure = px.line(
+                trend,
+                x="date",
+                y="trips",
+                markers=False,
+                color_discrete_sequence=[NAVY],
+                labels={"date": "Pickup date", "trips": "Trips"},
+            )
+            figure.update_traces(
+                line={"width": 2.5},
+                hovertemplate="%{x|%b %d, %Y}<br>Trips: %{y:,.0f}<extra></extra>",
+            )
+            figure.update_yaxes(title_text="Trips", tickformat=",.0f")
+            figure.update_xaxes(title_text="", tickformat="%b %d")
+            _show_plot(figure, "daily_trips_trend")
 
 
 def _render_demand(filtered_hourly: pd.DataFrame, hours: pd.DataFrame) -> None:
-    st.subheader("Hourly pickup demand")
-    trips_by_hour = (
-        filtered_hourly.groupby("hour_key", as_index=False)["total_trips"]
-        .sum()
-        .rename(columns={"total_trips": "trips"})
-    )
-    hourly_chart = hours[["hour_key", "hour_label", "time_period"]].merge(
-        trips_by_hour,
-        on="hour_key",
-        how="left",
-        validate="one_to_one",
-    )
-    hourly_chart["trips"] = hourly_chart["trips"].fillna(0)
-    figure = px.bar(
-        hourly_chart,
-        x="hour_label",
-        y="trips",
-        custom_data=["time_period"],
-        color_discrete_sequence=[TAXI_YELLOW],
-        labels={"hour_label": "Pickup hour", "trips": "Trips"},
-    )
-    figure.update_traces(
-        hovertemplate=(
-            "%{x}<br>Period: %{customdata[0]}<br>Trips: %{y:,.0f}<extra></extra>"
+    st.markdown("### Demand by hour")
+    st.caption("All pickup trips are grouped by local pickup hour.")
+    with st.container(border=True):
+        trips_by_hour = (
+            filtered_hourly.groupby("hour_key", as_index=False)["total_trips"]
+            .sum()
+            .rename(columns={"total_trips": "trips"})
         )
-    )
-    figure.update_yaxes(title_text="Trips", tickformat=",.0f")
-    figure.update_xaxes(title_text="Hour of day")
-    _show_plot(figure, "hourly_demand")
+        hourly_chart = hours[["hour_key", "hour_label", "time_period"]].merge(
+            trips_by_hour,
+            on="hour_key",
+            how="left",
+            validate="one_to_one",
+        )
+        hourly_chart["trips"] = hourly_chart["trips"].fillna(0)
+        figure = px.bar(
+            hourly_chart,
+            x="hour_label",
+            y="trips",
+            custom_data=["time_period"],
+            color_discrete_sequence=[TAXI_YELLOW],
+            labels={"hour_label": "Pickup hour", "trips": "Trips"},
+        )
+        figure.update_traces(
+            hovertemplate=(
+                "%{x}<br>Period: %{customdata[0]}<br>Trips: %{y:,.0f}<extra></extra>"
+            )
+        )
+        figure.update_yaxes(title_text="Trips", tickformat=",.0f")
+        figure.update_xaxes(title_text="Hour of day")
+        _show_plot(figure, "hourly_demand")
 
 
 def _render_geography(filtered_daily: pd.DataFrame) -> None:
-    st.subheader("Pickup activity by geography")
+    st.markdown("### Pickup activity by geography")
+    st.caption("Trip volume and revenue attributed to pickup boroughs and zones.")
     borough_trips = (
         filtered_daily.groupby("borough", as_index=False)["total_trips"]
         .sum()
-        .sort_values("total_trips", ascending=False)
+        .sort_values("total_trips", ascending=True)
         .rename(columns={"total_trips": "trips"})
     )
     top_zones = (
@@ -411,60 +466,136 @@ def _render_geography(filtered_daily: pd.DataFrame) -> None:
     )
     top_zones["pickup_zone"] = top_zones["borough"] + " · " + top_zones["zone_name"]
 
-    left, right = st.columns(2)
+    left, right = st.columns(2, gap="large")
     with left:
-        st.markdown("#### Trips by borough")
-        borough_figure = px.bar(
-            borough_trips,
-            x="borough",
-            y="trips",
-            color_discrete_sequence=[TAXI_YELLOW],
-            labels={"borough": "Borough", "trips": "Trips"},
-        )
-        borough_figure.update_traces(
-            hovertemplate="%{x}<br>Trips: %{y:,.0f}<extra></extra>"
-        )
-        borough_figure.update_yaxes(title_text="Trips", tickformat=",.0f")
-        borough_figure.update_xaxes(title_text="Borough")
-        _show_plot(borough_figure, "borough_trips")
+        with st.container(border=True):
+            st.markdown("#### Trips by borough")
+            borough_figure = px.bar(
+                borough_trips,
+                x="trips",
+                y="borough",
+                orientation="h",
+                color_discrete_sequence=[TAXI_YELLOW],
+                labels={"borough": "Borough", "trips": "Trips"},
+            )
+            borough_figure.update_traces(
+                hovertemplate="%{y}<br>Trips: %{x:,.0f}<extra></extra>"
+            )
+            borough_figure.update_xaxes(title_text="Trips", tickformat=",.0f")
+            borough_figure.update_yaxes(title_text="", showgrid=False)
+            _show_plot(borough_figure, "borough_trips")
 
     with right:
-        st.markdown("#### Top 10 pickup zones")
-        zone_figure = px.bar(
-            top_zones,
-            x="total_trips",
-            y="pickup_zone",
-            orientation="h",
-            color_discrete_sequence=[NAVY],
-            labels={"pickup_zone": "Pickup zone", "total_trips": "Trips"},
-        )
-        zone_figure.update_traces(
-            hovertemplate="%{y}<br>Trips: %{x:,.0f}<extra></extra>"
-        )
-        zone_figure.update_xaxes(title_text="Trips", tickformat=",.0f")
-        zone_figure.update_yaxes(title_text="")
-        _show_plot(zone_figure, "top_pickup_zones")
+        with st.container(border=True):
+            st.markdown("#### Top 10 pickup zones")
+            zone_figure = px.bar(
+                top_zones,
+                x="total_trips",
+                y="pickup_zone",
+                orientation="h",
+                color_discrete_sequence=[NAVY],
+                labels={"pickup_zone": "Pickup zone", "total_trips": "Trips"},
+            )
+            zone_figure.update_traces(
+                hovertemplate="%{y}<br>Trips: %{x:,.0f}<extra></extra>"
+            )
+            zone_figure.update_xaxes(title_text="Trips", tickformat=",.0f")
+            zone_figure.update_yaxes(title_text="", showgrid=False)
+            _show_plot(zone_figure, "top_pickup_zones")
 
     revenue_by_borough = (
         filtered_daily.groupby("borough", as_index=False)["total_revenue"]
         .sum()
         .sort_values("total_revenue", ascending=True)
     )
-    st.markdown("#### Revenue by borough")
-    revenue_figure = px.bar(
-        revenue_by_borough,
-        x="total_revenue",
-        y="borough",
-        orientation="h",
-        color_discrete_sequence=[TAXI_YELLOW],
-        labels={"borough": "Borough", "total_revenue": "Revenue (USD)"},
+    with st.container(border=True):
+        st.markdown("#### Revenue by borough")
+        revenue_figure = px.bar(
+            revenue_by_borough,
+            x="total_revenue",
+            y="borough",
+            orientation="h",
+            color_discrete_sequence=[TAXI_YELLOW],
+            labels={"borough": "Borough", "total_revenue": "Revenue (USD)"},
+        )
+        revenue_figure.update_traces(
+            hovertemplate="%{y}<br>Revenue: $%{x:,.2f}<extra></extra>"
+        )
+        revenue_figure.update_xaxes(
+            title_text="Revenue (USD)", tickprefix="$", tickformat=",.0f"
+        )
+        revenue_figure.update_yaxes(title_text="", showgrid=False)
+        _show_plot(revenue_figure, "revenue_by_borough")
+
+
+def _render_empty_state() -> None:
+    st.markdown(
+        dedent("""
+        <div class="empty-state">
+            <div class="empty-icon">∅</div>
+            <h3>No matching taxi records</h3>
+            <p>Adjust the date, borough, or pickup-zone filters to explore this view.</p>
+        </div>
+        """),
+        unsafe_allow_html=True,
     )
-    revenue_figure.update_traces(
-        hovertemplate="%{y}<br>Revenue: $%{x:,.2f}<extra></extra>"
+
+
+def _render_header(title: str, subtitle: str, date_min: date, date_max: date) -> None:
+    st.markdown(
+        dedent(f"""
+        <div class="page-heading">
+            <div class="page-eyebrow">NYC YELLOW TAXI · ANALYTICS</div>
+            <div class="page-title">{title}</div>
+            <div class="page-subtitle">{subtitle}</div>
+        </div>
+        """),
+        unsafe_allow_html=True,
     )
-    revenue_figure.update_xaxes(title_text="Revenue (USD)", tickprefix="$", tickformat=",.0f")
-    revenue_figure.update_yaxes(title_text="")
-    _show_plot(revenue_figure, "revenue_by_borough")
+    st.caption(
+        f"Source coverage: {date_min:%b %d, %Y} – {date_max:%b %d, %Y} · "
+        "Local aggregated exports"
+    )
+
+
+def _render_kpi_cards(
+    total_trips: int,
+    total_revenue: float,
+    average_revenue: float | None,
+    average_duration: float | None,
+    average_distance: float | None,
+) -> None:
+    cards = [
+        ("Total trips", f"{total_trips:,}", "🚕", "Trips across the selected scope"),
+        ("Total revenue", f"${total_revenue:,.2f}", "↗", "Additive daily-zone revenue"),
+        (
+            "Revenue per trip",
+            f"${average_revenue:,.2f}" if average_revenue is not None else "N/A",
+            "◉",
+            "Filtered revenue ÷ filtered trips",
+        ),
+        (
+            "Avg. trip duration",
+            _format_weighted(average_duration, "min"),
+            "◷",
+            "Weighted estimate from rounded aggregates",
+        ),
+        (
+            "Avg. trip distance",
+            _format_weighted(average_distance, "mi"),
+            "⌁",
+            "Weighted estimate from rounded aggregates",
+        ),
+    ]
+    html_cards = "".join(
+        f'<div class="kpi-card"><div class="kpi-top">'
+        f'<span class="kpi-label">{label}</span>'
+        f'<span class="kpi-icon">{icon}</span></div>'
+        f'<div class="kpi-value">{value}</div>'
+        f'<div class="kpi-note">{note}</div></div>'
+        for label, value, icon, note in cards
+    )
+    st.markdown(f'<div class="kpi-grid">{html_cards}</div>', unsafe_allow_html=True)
 
 
 def _render_data_quality(
@@ -473,7 +604,52 @@ def _render_data_quality(
     zones: pd.DataFrame,
     hours: pd.DataFrame,
 ) -> None:
-    st.subheader("Data quality and metric definitions")
+    st.markdown("### Data integrity checks")
+    st.caption(
+        "Checks below are calculated from the complete loaded exports, independent of "
+        "the active dashboard filters."
+    )
+    daily_by_zone = daily.groupby(["date_key", "location_id"])["total_trips"].sum()
+    hourly_by_zone = hourly.groupby(["date_key", "location_id"])["total_trips"].sum()
+    checks = [
+        (
+            "Daily fact grain",
+            not daily.duplicated(["date_key", "location_id"]).any(),
+            "One row per date and pickup zone",
+        ),
+        (
+            "Hourly fact grain",
+            not hourly.duplicated(["date_key", "hour_key", "location_id"]).any(),
+            "One row per date, hour, and pickup zone",
+        ),
+        (
+            "Dimension joins",
+            daily[["date", "borough", "zone_name"]].notna().all().all()
+            and hourly[
+                ["date", "hour_label", "time_period", "borough", "zone_name"]
+            ]
+            .notna()
+            .all()
+            .all(),
+            "Date, hour, and pickup-zone keys resolve",
+        ),
+        (
+            "Daily / hourly reconciliation",
+            daily_by_zone.sort_index().equals(hourly_by_zone.sort_index()),
+            "Trip counts reconcile for each date and pickup zone",
+        ),
+    ]
+    check_html = "".join(
+        f'<div class="quality-check">'
+        f'<span class="quality-dot {"passed" if passed else "failed"}"></span>'
+        f'<div><div class="quality-title">{title}</div>'
+        f'<div class="quality-description">{description}</div></div>'
+        f'<span class="quality-status {"passed" if passed else "failed"}">'
+        f'{"Passed" if passed else "Failed"}</span></div>'
+        for title, passed, description in checks
+    )
+    st.markdown(f'<div class="quality-list">{check_html}</div>', unsafe_allow_html=True)
+
     source_start = daily["date"].min().date()
     source_end = daily["date"].max().date()
     full_trip_total = int(daily["total_trips"].sum())
@@ -481,64 +657,215 @@ def _render_data_quality(
         pd.Timestamp(REPORT_START), pd.Timestamp(REPORT_END)
     )
     outside_trips = int(daily.loc[outside_window, "total_trips"].sum())
-
+    missing_duration = int(daily["avg_trip_duration"].isna().sum())
+    missing_distance = int(daily["avg_trip_distance"].isna().sum())
     metrics = st.columns(4)
     metrics[0].metric("Daily fact rows", f"{len(daily):,}")
     metrics[1].metric("Hourly fact rows", f"{len(hourly):,}")
     metrics[2].metric("All-export trips", f"{full_trip_total:,}")
-    metrics[3].metric("Trips outside Jan–Sep", f"{outside_trips:,}")
+    metrics[3].metric("Pickup zones", f"{len(zones):,}")
 
-    st.write(
-        f"Fact date coverage: **{source_start:%b %d, %Y} – {source_end:%b %d, %Y}**. "
-        f"Dimensions: {daily['date_key'].nunique():,} dates, {len(zones):,} zones, "
-        f"and {len(hours):,} hours."
-    )
     if outside_trips:
         st.info(
-            f"The source exports include {outside_trips:,} trips outside the "
-            "Jan 1–Sep 30, 2026 reporting window. The default filters exclude them; "
-            "extend the date range to include all exported dates."
+            f"The exports contain {outside_trips:,} trips outside the default "
+            "Jan–Sep 2026 period. Extend the date filter to include them."
         )
     else:
-        st.success("All exported trips fall within the Jan–Sep 2026 reporting window.")
+        st.success("All exported trips fall within the Jan–Sep 2026 reporting period.")
 
-    st.markdown(
-        """
-        - **Additive:** trips and total revenue are summed across the selected dates and zones.
-        - **Average revenue per trip:** selected total revenue divided by selected total trips.
-        - **Duration and distance:** weighted by trip count from daily-zone averages. Those
-          source averages are rounded to two decimals, so these two dashboard KPIs are
-          weighted estimates rather than exact trip-level averages.
-        - **Integrity:** daily and hourly counts reconcile by date and pickup zone; dimension
-          joins are many-to-one and fact grains are unique.
-        """
+    info_left, info_right = st.columns(2, gap="large")
+    with info_left:
+        with st.container(border=True):
+            st.markdown("#### Export coverage")
+            st.write(
+                f"**Pickup dates:** {source_start:%B %d, %Y} – {source_end:%B %d, %Y}"
+            )
+            st.write(
+                f"**Dimensions:** {daily['date_key'].nunique():,} dates · "
+                f"{len(zones):,} zones · {len(hours):,} hours"
+            )
+            st.write(f"**Trips outside Jan–Sep 2026:** {outside_trips:,}")
+            st.write(
+                f"**Missing source averages:** {missing_duration:,} duration · "
+                f"{missing_distance:,} distance"
+            )
+            st.caption(
+                "Missing duration or distance averages are excluded from the "
+                "corresponding weighted KPI."
+            )
+    with info_right:
+        with st.container(border=True):
+            st.markdown("#### Metric definitions")
+            st.markdown(
+                """
+                - Trips and revenue are **additive** and sum over filtered daily-zone rows.
+                - Revenue per trip is total revenue divided by total trips.
+                - Duration and distance are trip-weighted estimates from daily-zone
+                  averages rounded to two decimal places.
+                """
+            )
+
+
+def _render_about() -> None:
+    st.markdown("### Project and data sources")
+    st.caption(
+        "A presentation layer over local, pre-aggregated NYC Yellow Taxi warehouse exports."
     )
+    overview, source = st.columns([1.3, 1], gap="large")
+    with overview:
+        with st.container(border=True):
+            st.markdown("#### Project objective")
+            st.write(
+                "Explore trip demand, revenue, pickup geography, and warehouse data "
+                "quality through a consistent set of dashboard filters."
+            )
+            st.markdown("#### Data architecture")
+            st.markdown(
+                """
+                ```text
+                NYC TLC monthly files
+                    → local Python / PySpark Bronze, Silver, and Gold pipeline
+                    → warehouse facts and dimensions
+                    → five pre-aggregated compressed CSV exports
+                    → this Streamlit dashboard and Pandas analytics
+                ```
+                """
+            )
+            st.caption(
+                "The local pipeline is orchestrated with Airflow and runs with Docker "
+                "and PostgreSQL. This dashboard reads bundled CSV exports; it does not "
+                "connect to that database, a live pipeline, or the separate Azure "
+                "August-only implementation."
+            )
+    with source:
+        with st.container(border=True):
+            st.markdown("#### Warehouse model")
+            st.markdown(
+                """
+                - **DimDate:** one row per calendar date.
+                - **DimHour:** one row per pickup hour.
+                - **DimZone:** one row per TLC pickup location.
+                - **FactDailyZoneMetrics:** one row per date and pickup zone, with
+                  trip, revenue, duration, and distance aggregates.
+                - **FactHourlyDemand:** one row per date, hour, and pickup zone,
+                  containing trip counts.
+                """
+            )
+            st.markdown("#### Technology")
+            st.write("Streamlit · Pandas · Plotly · Groq API (OpenAI-compatible SDK)")
+    with st.container(border=True):
+        st.markdown("#### Reporting scope and limitations")
+        st.markdown(
+            """
+            The default reporting period is January–September 2026. Data is
+            aggregated: trip-level averages cannot be reconstructed, so duration
+            and distance KPIs are estimates weighted by trips using rounded
+            daily-zone averages. Revenue analysis uses the daily-zone fact table;
+            hourly facts contain trip counts only.
+            """
+        )
 
 
-def _get_groq_api_key() -> str | None:
-    api_key = os.getenv("GROQ_API_KEY", "").strip()
-    if api_key:
-        return api_key
-    try:
-        secret = st.secrets.get("GROQ_API_KEY")
-    except StreamlitSecretNotFoundError:
-        return None
-    return secret.strip() if isinstance(secret, str) and secret.strip() else None
+def _render_assistant_evidence(
+    evidence: dict[str, Any], scope: str, key_suffix: str
+) -> None:
+    with st.expander("Calculation and supporting data"):
+        calculation = evidence.get("calculation")
+        if calculation:
+            st.markdown(f"**Calculation:** {calculation}")
+        st.caption(f"Source: local aggregated warehouse exports · Scope: {scope}")
 
+        monthly = evidence.get("monthly_revenue")
+        if monthly:
+            monthly_frame = pd.DataFrame(monthly)
+            peak = evidence.get("highest_revenue_month")
+            if peak:
+                st.metric(
+                    "Highest-revenue month",
+                    f"{peak['month']} · ${peak['total_revenue']:,.2f}",
+                )
+            revenue_chart = px.bar(
+                monthly_frame,
+                x="month",
+                y="total_revenue",
+                color_discrete_sequence=[TAXI_YELLOW],
+                labels={"month": "Month", "total_revenue": "Revenue (USD)"},
+            )
+            revenue_chart.update_traces(
+                hovertemplate="%{x}<br>Revenue: $%{y:,.2f}<extra></extra>"
+            )
+            revenue_chart.update_yaxes(
+                title_text="Revenue (USD)", tickprefix="$", tickformat=",.0f"
+            )
+            revenue_chart.update_xaxes(title_text="")
+            _show_plot(revenue_chart, f"assistant_monthly_revenue_{key_suffix}")
+            st.dataframe(monthly_frame, hide_index=True, width="stretch")
+            return
 
-def _create_groq_client(api_key: str) -> OpenAI:
-    return OpenAI(
-        api_key=api_key,
-        base_url="https://api.groq.com/openai/v1",
-        timeout=30.0,
-    )
+        table_keys = (
+            ("ranking", "Ranking"),
+            ("top_zones", "Top pickup zones"),
+            ("hourly_counts", "Hourly demand"),
+            ("busiest_hours", "Busiest hours"),
+            ("busiest_dates", "Busiest dates"),
+            ("comparison", "Comparison"),
+        )
+        rendered_keys: set[str] = set()
+        for key, title in table_keys:
+            records = evidence.get(key)
+            if isinstance(records, list) and records:
+                st.markdown(f"**{title}**")
+                st.dataframe(pd.DataFrame(records), hide_index=True, width="stretch")
+                rendered_keys.add(key)
 
+        if "definitions" in evidence:
+            definitions = [
+                {"Metric": name.replace("_", " ").title(), "Definition": definition}
+                for name, definition in evidence["definitions"].items()
+            ]
+            st.dataframe(pd.DataFrame(definitions), hide_index=True, width="stretch")
 
-def _get_groq_model() -> str:
-    return (
-        os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
-        or "openai/gpt-oss-120b"
-    )
+        if "tables" in evidence:
+            table_rows = [
+                {
+                    "Table": table["name"],
+                    "Grain": table["grain"],
+                    "Columns": ", ".join(table["columns"]),
+                }
+                for table in evidence["tables"]
+            ]
+            st.dataframe(pd.DataFrame(table_rows), hide_index=True, width="stretch")
+            st.markdown("**Relationships**")
+            for relationship in evidence.get("relationships", []):
+                st.markdown(f"- `{relationship}`")
+
+        if not rendered_keys and "definitions" not in evidence and "tables" not in evidence:
+            scalar_values: dict[str, str] = {}
+            for key, value in evidence.items():
+                if key in {"status", "calculation", "message", "operation"}:
+                    continue
+                label = key.replace("_", " ").capitalize()
+                if isinstance(value, dict):
+                    scalar_values.update(
+                        {
+                            f"{label} · {nested_key.replace('_', ' ')}": str(nested_value)
+                            for nested_key, nested_value in value.items()
+                        }
+                    )
+                elif isinstance(value, list):
+                    scalar_values[label] = ", ".join(str(item) for item in value)
+                else:
+                    scalar_values[label] = str(value)
+            if scalar_values:
+                st.dataframe(
+                    pd.DataFrame(
+                        [{"Check / measure": key, "Result": value} for key, value in scalar_values.items()]
+                    ),
+                    hide_index=True,
+                    width="stretch",
+                )
+            if evidence.get("message"):
+                st.info(evidence["message"])
 
 
 def _render_assistant(
@@ -550,32 +877,67 @@ def _render_assistant(
     hours: pd.DataFrame,
     scope: str,
 ) -> None:
-    st.subheader("AI Assistant")
+    st.markdown("### Ask your warehouse")
     st.caption(
-        "Ask about trips, revenue, pickup geography, trends, KPIs, data quality, or the "
-        "warehouse schema. Analytical answers use the current dashboard filters."
+        "Get concise answers from verified results in the local NYC Taxi exports. "
+        "Analytics use your current date, borough, and pickup-zone filters."
     )
     api_key = _get_groq_api_key()
     if not api_key:
         st.info(
-            "The AI Assistant is not configured. Set GROQ_API_KEY in "
-            "dashboard/.env or the Streamlit Community Cloud secrets, then restart "
-            "the app. The dashboard remains available without it."
+            "The assistant is not configured. Set GROQ_API_KEY in "
+            "dashboard/.env or Streamlit Community Cloud secrets. The dashboard "
+            "remains available without it."
         )
 
     if "ai_assistant_messages" not in st.session_state:
         st.session_state["ai_assistant_messages"] = []
-    if st.button("Clear conversation"):
-        st.session_state["ai_assistant_messages"] = []
+    messages = st.session_state["ai_assistant_messages"]
+    action_col, scope_col = st.columns([1, 3])
+    with action_col:
+        if st.button("Clear conversation", width="stretch"):
+            st.session_state["ai_assistant_messages"] = []
+            messages = st.session_state["ai_assistant_messages"]
+    with scope_col:
+        st.caption(f"Current analysis scope: {scope}")
 
-    for message in st.session_state["ai_assistant_messages"]:
-        with st.chat_message(message["role"]):
+    prompts = [
+        "What is the total number of trips?",
+        "Which pickup zone has the highest trip volume?",
+        "What is the busiest pickup hour?",
+        "Show me the revenue by month.",
+        "Which borough generates the most revenue?",
+        "Give me a data quality summary.",
+    ]
+    if not messages:
+        st.markdown("#### Suggested questions")
+        prompt_columns = st.columns(2, gap="small")
+        selected_prompt = None
+        for index, prompt in enumerate(prompts):
+            if prompt_columns[index % 2].button(
+                prompt, key=f"assistant_prompt_{index}", width="stretch"
+            ):
+                selected_prompt = prompt
+        st.session_state["ai_assistant_messages"] = messages
+    else:
+        selected_prompt = None
+
+    for index, message in enumerate(st.session_state["ai_assistant_messages"]):
+        with st.chat_message(
+            message["role"],
+            avatar="🚕" if message["role"] == "assistant" else "🙂",
+        ):
             st.markdown(message["content"])
             if message.get("evidence") is not None:
-                with st.expander("Calculation and warehouse evidence"):
-                    st.json(message["evidence"])
+                _render_assistant_evidence(
+                    message["evidence"],
+                    message.get("scope", scope),
+                    f"history_{index}",
+                )
 
-    question = st.chat_input("Ask a question about the NYC Taxi warehouse")
+    question = selected_prompt or st.chat_input(
+        "Ask about trips, revenue, trends, or warehouse quality"
+    )
     if not question or not question.strip():
         return
 
@@ -583,7 +945,7 @@ def _render_assistant(
     st.session_state["ai_assistant_messages"].append(
         {"role": "user", "content": question}
     )
-    with st.chat_message("user"):
+    with st.chat_message("user", avatar="🙂"):
         st.markdown(question)
 
     evidence = None
@@ -591,8 +953,8 @@ def _render_assistant(
         answer = "Please keep questions under 1,200 characters."
     elif not api_key:
         answer = (
-            "I can't query the AI service until GROQ_API_KEY is configured. "
-            "Add it to dashboard/.env locally or Streamlit Community Cloud secrets."
+            "I can't query Groq until GROQ_API_KEY is configured. Add it to "
+            "dashboard/.env locally or Streamlit Community Cloud secrets."
         )
     else:
         model = _get_groq_model()
@@ -628,13 +990,45 @@ def _render_assistant(
             answer = str(exc)
 
     st.session_state["ai_assistant_messages"].append(
-        {"role": "assistant", "content": answer, "evidence": evidence}
+        {
+            "role": "assistant",
+            "content": answer,
+            "evidence": evidence,
+            "scope": scope,
+        }
     )
-    with st.chat_message("assistant"):
+    with st.chat_message("assistant", avatar="🚕"):
         st.markdown(answer)
         if evidence is not None:
-            with st.expander("Calculation and warehouse evidence"):
-                st.json(evidence)
+            _render_assistant_evidence(
+                evidence,
+                scope,
+                f"latest_{len(st.session_state['ai_assistant_messages'])}",
+            )
+def _get_groq_api_key() -> str | None:
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if api_key:
+        return api_key
+    try:
+        secret = st.secrets.get("GROQ_API_KEY")
+    except StreamlitSecretNotFoundError:
+        return None
+    return secret.strip() if isinstance(secret, str) and secret.strip() else None
+
+
+def _create_groq_client(api_key: str) -> OpenAI:
+    return OpenAI(
+        api_key=api_key,
+        base_url="https://api.groq.com/openai/v1",
+        timeout=30.0,
+    )
+
+
+def _get_groq_model() -> str:
+    return (
+        os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+        or "openai/gpt-oss-120b"
+    )
 
 
 def main() -> None:
@@ -642,22 +1036,166 @@ def main() -> None:
         page_title="NYC Taxi Analytics",
         page_icon="🚕",
         layout="wide",
-        initial_sidebar_state="auto",
+        initial_sidebar_state="expanded",
     )
     st.markdown(
         """
         <style>
-        :root { --taxi-yellow: #F4C542; --taxi-navy: #142D4E; }
-        .block-container { max-width: 1440px; padding-top: 1.6rem; padding-bottom: 2rem; }
-        h1, h2, h3 { color: var(--taxi-navy); letter-spacing: -0.02em; }
-        [data-testid="stMetric"] {
-            background: #FFFFFF; border: 1px solid #E5EAF0;
-            border-top: 4px solid var(--taxi-yellow); border-radius: 10px;
-            padding: 14px 16px;
+        :root {
+            --taxi-yellow: #F4C542;
+            --taxi-navy: #142D4E;
+            --taxi-ink: #172033;
+            --taxi-muted: #64748B;
+            --taxi-border: #E5EAF0;
         }
-        [data-testid="stMetricLabel"] { color: #64748B; font-size: 0.88rem; }
-        [data-testid="stMetricValue"] { color: var(--taxi-navy); font-size: 1.55rem; }
-        [data-testid="stSidebar"] { background: #F6F8FA; }
+        h1, h2, h3, h4 {
+            color: var(--taxi-ink);
+            letter-spacing: -0.025em;
+        }
+        .brand-lockup {
+            border: 1px solid var(--taxi-border);
+            border-radius: 14px;
+            background: white;
+            padding: 16px;
+            margin: 4px 0 18px;
+        }
+        .brand-title {
+            color: var(--taxi-navy);
+            font-size: 1.12rem;
+            font-weight: 750;
+            letter-spacing: -0.02em;
+        }
+        .brand-title span {
+            border-bottom: 3px solid var(--taxi-yellow);
+        }
+        .brand-caption {
+            color: var(--taxi-muted);
+            font-size: 0.78rem;
+            margin-top: 3px;
+        }
+        .page-heading { margin: 0 0 0.35rem; }
+        .page-eyebrow {
+            color: #94720B;
+            font-size: 0.72rem;
+            font-weight: 750;
+            letter-spacing: 0.12em;
+            margin-bottom: 0.35rem;
+        }
+        .page-title {
+            color: var(--taxi-ink);
+            font-size: clamp(1.7rem, 3vw, 2.25rem);
+            font-weight: 730;
+            letter-spacing: -0.045em;
+            line-height: 1.2;
+        }
+        .page-subtitle {
+            color: var(--taxi-muted);
+            font-size: 0.98rem;
+            margin-top: 0.4rem;
+        }
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 0.85rem;
+            margin: 1.1rem 0 1.4rem;
+        }
+        .kpi-card {
+            background: white;
+            border: 1px solid var(--taxi-border);
+            border-top: 3px solid var(--taxi-yellow);
+            border-radius: 13px;
+            min-width: 0;
+            padding: 15px 16px 14px;
+        }
+        .kpi-top {
+            align-items: center;
+            display: flex;
+            justify-content: space-between;
+            gap: 0.5rem;
+        }
+        .kpi-label {
+            color: var(--taxi-muted);
+            font-size: 0.78rem;
+            font-weight: 620;
+        }
+        .kpi-icon {
+            align-items: center;
+            background: #FFF8DE;
+            border-radius: 8px;
+            color: var(--taxi-navy);
+            display: inline-flex;
+            font-size: 1rem;
+            height: 30px;
+            justify-content: center;
+            width: 30px;
+        }
+        .kpi-value {
+            color: var(--taxi-navy);
+            font-size: clamp(1.15rem, 1.8vw, 1.55rem);
+            font-weight: 740;
+            letter-spacing: -0.035em;
+            margin-top: 0.8rem;
+            overflow-wrap: anywhere;
+        }
+        .kpi-note {
+            color: #7A8798;
+            font-size: 0.7rem;
+            line-height: 1.4;
+            margin-top: 0.4rem;
+        }
+        .quality-list {
+            background: white;
+            border: 1px solid var(--taxi-border);
+            border-radius: 13px;
+            margin: 0.8rem 0 1.2rem;
+            overflow: hidden;
+        }
+        .quality-check {
+            align-items: center;
+            border-bottom: 1px solid #EEF2F6;
+            display: flex;
+            gap: 0.75rem;
+            padding: 13px 16px;
+        }
+        .quality-check:last-child { border-bottom: 0; }
+        .quality-dot {
+            border-radius: 50%;
+            flex: 0 0 9px;
+            height: 9px;
+            width: 9px;
+        }
+        .quality-dot.passed { background: #16A36A; }
+        .quality-dot.failed { background: #D34545; }
+        .quality-title { color: var(--taxi-ink); font-size: 0.88rem; font-weight: 650; }
+        .quality-description { color: var(--taxi-muted); font-size: 0.75rem; }
+        .quality-status {
+            font-size: 0.75rem;
+            font-weight: 700;
+            margin-left: auto;
+        }
+        .quality-status.passed { color: #087848; }
+        .quality-status.failed { color: #B42318; }
+        .empty-state {
+            background: white;
+            border: 1px dashed #CBD5E1;
+            border-radius: 14px;
+            margin: 1.25rem 0;
+            padding: 2rem 1rem;
+            text-align: center;
+        }
+        .empty-icon { color: #94720B; font-size: 1.8rem; }
+        .empty-state h3 { font-size: 1.15rem; margin: 0.5rem 0 0.25rem; }
+        .empty-state p { color: var(--taxi-muted); margin: 0; }
+        @media (max-width: 1050px) {
+            .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        }
+        @media (max-width: 650px) {
+            .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+            .kpi-card { padding: 12px; }
+            .kpi-note { font-size: 0.66rem; }
+            .quality-check { align-items: flex-start; }
+            .quality-status { white-space: nowrap; }
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -669,10 +1207,24 @@ def main() -> None:
         st.error(f"Dashboard data validation failed: {exc}")
         st.stop()
 
-    st.title("NYC Taxi Analytics")
-    st.caption(
-        "Yellow Taxi performance · Local pipeline · January–September 2026 reporting window"
+    st.sidebar.markdown(
+        dedent("""
+        <div class="brand-lockup">
+            <div class="brand-title">NYC <span>TAXI</span></div>
+            <div class="brand-caption">Analytics workspace</div>
+        </div>
+        """),
+        unsafe_allow_html=True,
     )
+    pages = ("Dashboard", "AI Assistant", "Data Quality", "About / Data Sources")
+    page = st.sidebar.radio(
+        "Workspace navigation",
+        pages,
+        key="dashboard_page",
+        label_visibility="collapsed",
+    )
+    st.sidebar.divider()
+    st.sidebar.markdown("#### Filters")
 
     date_min = daily["date"].min().date()
     date_max = daily["date"].max().date()
@@ -681,66 +1233,75 @@ def main() -> None:
     if default_start > default_end:
         default_start, default_end = date_min, date_max
 
-    st.sidebar.header("Dashboard controls")
     if st.sidebar.button("Reset filters", width="stretch"):
-        for key in ("dashboard_section", "date_filter", "borough_filter", "zone_filter"):
+        for key in (
+            "date_filter",
+            "borough_filter",
+            "zone_filter",
+            "all_zones_filter",
+        ):
             st.session_state.pop(key, None)
         st.rerun()
 
-    st.sidebar.radio(
-        "Section",
-        ("Overview", "Demand", "Geography", "Data quality", "AI Assistant"),
-        key="dashboard_section",
-    )
-    date_range = st.sidebar.date_input(
-        "Pickup date range",
-        value=(default_start, default_end),
-        min_value=date_min,
-        max_value=date_max,
-        key="date_filter",
-    )
+    with st.sidebar.expander("Date, borough, and pickup zone", expanded=True):
+        date_range = st.date_input(
+            "Pickup date range",
+            value=(default_start, default_end),
+            min_value=date_min,
+            max_value=date_max,
+            key="date_filter",
+        )
+        borough_options = sorted(zones["borough"].dropna().unique().tolist())
+        st.multiselect(
+            "Borough",
+            options=borough_options,
+            default=borough_options,
+            key="borough_filter",
+            on_change=_reset_zones_for_borough_change,
+            args=(zones,),
+        )
+        selected_boroughs = st.session_state.get("borough_filter", [])
+        zone_options = zones.loc[
+            zones["borough"].isin(selected_boroughs), "location_id"
+        ].astype(int).tolist()
+        if "all_zones_filter" not in st.session_state:
+            st.session_state["all_zones_filter"] = True
+        all_zones = st.checkbox("All pickup zones", key="all_zones_filter")
+        if all_zones:
+            selected_zone_ids = zone_options
+        else:
+            if "zone_filter" in st.session_state:
+                st.session_state["zone_filter"] = [
+                    location_id
+                    for location_id in st.session_state["zone_filter"]
+                    if location_id in zone_options
+                ]
+            else:
+                st.session_state["zone_filter"] = []
+            zone_labels = zones.set_index("location_id").apply(
+                lambda row: f"{row['zone_name']} · {row['borough']} · Zone {row.name}",
+                axis=1,
+            ).to_dict()
+            st.multiselect(
+                "Pickup zone",
+                options=zone_options,
+                format_func=lambda location_id: zone_labels.get(
+                    location_id, str(location_id)
+                ),
+                key="zone_filter",
+            )
+            selected_zone_ids = st.session_state.get("zone_filter", [])
+            st.caption("Changing boroughs returns pickup zones to the all-zones setting.")
+        st.caption(
+            f"Available data: {date_min:%b %d, %Y} – {date_max:%b %d, %Y}"
+        )
+
     if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
         start_date, end_date = date_range
     elif isinstance(date_range, date):
         start_date = end_date = date_range
     else:
         start_date, end_date = default_start, default_end
-
-    borough_options = sorted(zones["borough"].dropna().unique().tolist())
-    st.sidebar.multiselect(
-        "Borough",
-        options=borough_options,
-        default=borough_options,
-        key="borough_filter",
-        on_change=_reset_zones_for_borough_change,
-        args=(zones,),
-    )
-    selected_boroughs = st.session_state.get("borough_filter", [])
-    zone_options = zones.loc[
-        zones["borough"].isin(selected_boroughs), "location_id"
-    ].astype(int).tolist()
-    if "zone_filter" in st.session_state:
-        st.session_state["zone_filter"] = [
-            location_id
-            for location_id in st.session_state["zone_filter"]
-            if location_id in zone_options
-        ]
-    else:
-        st.session_state["zone_filter"] = zone_options
-    zone_labels = zones.set_index("location_id").apply(
-        lambda row: f"{row['zone_name']} · {row['borough']} · Zone {row.name}",
-        axis=1,
-    ).to_dict()
-    st.sidebar.multiselect(
-        "Pickup zone",
-        options=zone_options,
-        format_func=lambda location_id: zone_labels.get(location_id, str(location_id)),
-        key="zone_filter",
-    )
-    selected_zone_ids = st.session_state.get("zone_filter", [])
-    st.sidebar.caption(
-        f"Source date coverage: {date_min:%b %d, %Y} – {date_max:%b %d, %Y}"
-    )
 
     date_mask = daily["date"].between(
         pd.Timestamp(start_date), pd.Timestamp(end_date)
@@ -759,59 +1320,108 @@ def main() -> None:
         & hourly["location_id"].isin(selected_zone_ids)
     ].copy()
 
-    section = st.session_state["dashboard_section"]
     scope = (
         f"dates {start_date.isoformat()} through {end_date.isoformat()}; "
         f"boroughs {', '.join(selected_boroughs) or 'none'}; "
         f"{len(selected_zone_ids)} pickup zones selected"
     )
-    if filtered_daily.empty or filtered_hourly.empty:
-        st.info("No records match these filters. Choose a wider date range or more zones.")
-        if section == "AI Assistant":
-            _render_assistant(
-                filtered_daily,
-                filtered_hourly,
-                daily,
-                hourly,
-                zones,
-                hours,
-                scope,
+    page_content = {
+        "Dashboard": (
+            "Executive overview",
+            "Trip performance, revenue, and demand across the selected reporting scope.",
+        ),
+        "AI Assistant": (
+            "AI warehouse assistant",
+            "Ask natural-language questions about verified trip and revenue metrics.",
+        ),
+        "Data Quality": (
+            "Data quality",
+            "Validation and reconciliation results for the complete packaged exports.",
+        ),
+        "About / Data Sources": (
+            "About this project",
+            "Understand the local data pipeline, warehouse model, and dashboard limits.",
+        ),
+    }
+    title, subtitle = page_content[page]
+    _render_header(title, subtitle, date_min, date_max)
+
+    if page in {"Dashboard", "AI Assistant"}:
+        st.caption(
+            f"Active filters · {start_date:%b %d, %Y} – {end_date:%b %d, %Y} · "
+            f"{len(selected_boroughs)} boroughs · {len(selected_zone_ids)} pickup zones"
+        )
+
+    if page == "Dashboard":
+        dashboard_view = st.radio(
+            "Dashboard view",
+            ("Overview", "Demand", "Geography"),
+            horizontal=True,
+            key="dashboard_view",
+            label_visibility="collapsed",
+        )
+        selected_view_is_empty = (
+            filtered_hourly.empty
+            if dashboard_view == "Demand"
+            else filtered_daily.empty
+        )
+        if selected_view_is_empty:
+            _render_empty_state()
+        else:
+            total_trips = int(filtered_daily["total_trips"].sum())
+            total_revenue = float(filtered_daily["total_revenue"].sum())
+            average_revenue = total_revenue / total_trips if total_trips else None
+            average_duration = weighted_average(
+                filtered_daily["avg_trip_duration"], filtered_daily["total_trips"]
             )
-        return
+            average_distance = weighted_average(
+                filtered_daily["avg_trip_distance"], filtered_daily["total_trips"]
+            )
+            if dashboard_view == "Overview":
+                _render_kpi_cards(
+                    total_trips,
+                    total_revenue,
+                    average_revenue,
+                    average_duration,
+                    average_distance,
+                )
+                _render_overview(filtered_daily, start_date, end_date)
+            elif dashboard_view == "Demand":
+                _render_demand(filtered_hourly, hours)
+            else:
+                _render_geography(filtered_daily)
 
-    total_trips = int(filtered_daily["total_trips"].sum())
-    total_revenue = float(filtered_daily["total_revenue"].sum())
-    average_revenue = total_revenue / total_trips if total_trips else None
-    average_duration = weighted_average(
-        filtered_daily["avg_trip_duration"], filtered_daily["total_trips"]
-    )
-    average_distance = weighted_average(
-        filtered_daily["avg_trip_distance"], filtered_daily["total_trips"]
-    )
+            with st.expander("View filtered daily-zone records"):
+                display_columns = [
+                    "date",
+                    "borough",
+                    "zone_name",
+                    "total_trips",
+                    "total_revenue",
+                    "avg_trip_duration",
+                    "avg_trip_distance",
+                ]
+                st.dataframe(
+                    filtered_daily[display_columns].sort_values(
+                        ["date", "total_trips"], ascending=[False, False]
+                    ),
+                    width="stretch",
+                    hide_index=True,
+                )
+                st.download_button(
+                    "Download filtered data",
+                    data=filtered_daily[display_columns]
+                    .to_csv(index=False)
+                    .encode("utf-8"),
+                    file_name="nyc_taxi_filtered_daily_zone_metrics.csv",
+                    mime="text/csv",
+                )
 
-    kpis = st.columns(5)
-    kpis[0].metric("Total trips", f"{total_trips:,}")
-    kpis[1].metric("Total revenue", f"${total_revenue:,.2f}")
-    kpis[2].metric(
-        "Average revenue / trip",
-        f"${average_revenue:,.2f}" if average_revenue is not None else "N/A",
-    )
-    kpis[3].metric("Weighted avg. duration", _format_weighted(average_duration, "min"))
-    kpis[4].metric("Weighted avg. distance", _format_weighted(average_distance, "mi"))
-    st.caption(
-        f"Selected period: {start_date:%b %d, %Y} – {end_date:%b %d, %Y} · "
-        f"{len(selected_zone_ids):,} pickup zones"
-    )
-
-    if section == "Overview":
-        _render_overview(filtered_daily, start_date, end_date)
-    elif section == "Demand":
-        _render_demand(filtered_hourly, hours)
-    elif section == "Geography":
-        _render_geography(filtered_daily)
-    elif section == "Data quality":
-        _render_data_quality(daily, hourly, zones, hours)
-    else:
+        st.caption(
+            "Trips and revenue are additive. Duration and distance are trip-weighted "
+            "estimates from rounded daily-zone averages."
+        )
+    elif page == "AI Assistant":
         _render_assistant(
             filtered_daily,
             filtered_hourly,
@@ -821,34 +1431,14 @@ def main() -> None:
             hours,
             scope,
         )
+    elif page == "Data Quality":
+        _render_data_quality(daily, hourly, zones, hours)
+    else:
+        _render_about()
 
-    with st.expander("View filtered daily-zone data"):
-        display_columns = [
-            "date",
-            "borough",
-            "zone_name",
-            "total_trips",
-            "total_revenue",
-            "avg_trip_duration",
-            "avg_trip_distance",
-        ]
-        st.dataframe(
-            filtered_daily[display_columns].sort_values(
-                ["date", "total_trips"], ascending=[False, False]
-            ),
-            width="stretch",
-            hide_index=True,
-        )
-        st.download_button(
-            "Download filtered daily-zone data",
-            data=filtered_daily[display_columns].to_csv(index=False).encode("utf-8"),
-            file_name="nyc_taxi_filtered_daily_zone_metrics.csv",
-            mime="text/csv",
-        )
-
+    st.divider()
     st.caption(
-        "Source: local aggregated Gold exports. Trips and revenue are additive; "
-        "duration and distance are trip-weighted estimates from rounded aggregates."
+        "NYC Taxi Analytics · Local aggregated Gold exports · January–September 2026"
     )
 
 

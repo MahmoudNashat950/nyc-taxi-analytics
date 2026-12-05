@@ -7,15 +7,18 @@ separate Azure August-only SQL staging exports.
 
 ## Features
 
-- KPI cards for trips, revenue, average revenue per trip, weighted average
-  duration, and weighted average distance.
-- Daily trip trend, hourly pickup demand, trips by borough, top 10 pickup zones,
-  and revenue by borough.
-- Shared pickup-date, borough, and pickup-zone filters, with a reset option.
-- Section navigation, filtered daily-zone table, and CSV download.
-- Data-contract checks for required columns, fact grains, dimension joins, and
-  daily/hourly count reconciliation.
-- An optional AI Assistant for questions about the warehouse and dashboard.
+- Executive KPI cards for trips, revenue, average revenue per trip, and weighted
+  average duration and distance.
+- Monthly revenue and daily trip trends, hourly demand, trips by borough, top
+  pickup zones, and revenue by borough.
+- Shared pickup-date, borough, and pickup-zone filters with a compact all-zones
+  toggle and reset, retained across all pages.
+- Responsive layouts for charts and KPI cards, plus filtered daily-zone records
+  and CSV download.
+- Data quality status for fact grains, dimension joins, and daily/hourly
+  reconciliation, with source coverage and metric definitions.
+- A Groq-powered analytics assistant with suggested questions and readable
+  calculation evidence from local Pandas operations.
 
 ## Data sources and metric definitions
 
@@ -84,9 +87,10 @@ aggregated evidence is sent for answer phrasing, not trip-level rows. Chat
 history is stored in the Streamlit session.
 
 Supported operations cover KPI summaries, borough and zone rankings and
-comparisons, daily trends, hourly demand, data quality, metric definitions, and
-warehouse structure. Data questions follow the active date/borough/zone filters;
-schema and data-quality questions describe the complete exports.
+comparisons, daily trends, monthly revenue, hourly demand, data quality, metric
+definitions, and warehouse structure. Data questions follow the active
+date/borough/zone filters; schema and data-quality questions describe the
+complete exports.
 
 For local development, copy `dashboard/.env.example` to `dashboard/.env` and
 set `GROQ_API_KEY`. `GROQ_MODEL` is optional and defaults to
