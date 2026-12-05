@@ -16,6 +16,9 @@ The project transforms raw NYC Yellow Taxi trip records into analytics-ready dat
 
 ## Architecture
 
+<img width="1800" height="1050" alt="image" src="https://github.com/user-attachments/assets/b862b3a4-072c-4f57-b887-da118a789665" />
+
+
 ### 1. Azure Implementation
 
 ```text
