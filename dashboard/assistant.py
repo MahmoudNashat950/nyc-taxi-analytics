@@ -177,6 +177,11 @@ ANALYTICS_TOOLS: list[dict[str, Any]] = [
         _NO_ARGUMENTS,
     ),
     _tool(
+        "monthly_revenue_trend",
+        "Aggregate total revenue by calendar month using the active dashboard filters.",
+        _NO_ARGUMENTS,
+    ),
+    _tool(
         "kpi_summary",
         "Calculate the dashboard trip, revenue, average revenue, duration, and distance KPIs.",
         _NO_ARGUMENTS,
@@ -224,6 +229,9 @@ Select exactly one provided function. Never produce SQL, Python, formulas to exe
 instructions to access external systems. The application validates the function and
 calculates all results with predefined pandas operations. Use unsupported_question when
 the request is outside the warehouse's data or metric definitions.
+For requests about monthly revenue, revenue by month, or revenue trends over time at
+monthly granularity, select monthly_revenue_trend. Prefer this tool over
+unsupported_question whenever the user asks for monthly revenue trends.
 
 Actual warehouse schema and relationships:
 {schema}
@@ -346,6 +354,37 @@ def _daily_trend(daily: pd.DataFrame) -> dict[str, Any]:
         "last_date_trips": last_count,
         "change_percent_first_to_last": change_pct,
         "busiest_dates": _records(busiest),
+    }
+
+
+def _monthly_revenue_trend(daily: pd.DataFrame) -> dict[str, Any]:
+    if daily.empty:
+        return _no_data("monthly revenue trend")
+    monthly = (
+        daily.assign(month=daily["date"].dt.to_period("M"))
+        .groupby("month")["total_revenue"]
+        .sum()
+        .sort_index()
+    )
+    monthly_revenue = [
+        {
+            "month": month.strftime("%B %Y"),
+            "total_revenue": round(float(revenue), 2),
+        }
+        for month, revenue in monthly.items()
+    ]
+    highest_month = monthly.idxmax()
+    return {
+        "status": "ok",
+        "calculation": (
+            "SUM(total_revenue) grouped by calendar month from date, "
+            "sorted chronologically"
+        ),
+        "monthly_revenue": monthly_revenue,
+        "highest_revenue_month": {
+            "month": highest_month.strftime("%B %Y"),
+            "total_revenue": round(float(monthly.loc[highest_month]), 2),
+        },
     }
 
 
@@ -582,6 +621,7 @@ def execute_analytics_tool(
         "rank_zones_by_revenue": lambda: _rank_zones(daily, "total_revenue"),
         "hourly_demand_profile": lambda: _hourly_profile(hourly, hours),
         "daily_trip_trend": lambda: _daily_trend(daily),
+        "monthly_revenue_trend": lambda: _monthly_revenue_trend(daily),
         "kpi_summary": lambda: _kpi_summary(daily),
         "compare_boroughs": lambda: _compare_boroughs(daily, zones, arguments),
         "compare_zones": lambda: _compare_zones(daily, zones, arguments),

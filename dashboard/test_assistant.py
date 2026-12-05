@@ -11,7 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app as dashboard_app
 from dashboard.assistant import (
+    ANALYTICS_TOOLS,
     AssistantError,
+    _PLANNER_INSTRUCTIONS,
+    _monthly_revenue_trend,
     ask_warehouse_assistant,
     execute_analytics_tool,
 )
@@ -130,6 +133,75 @@ class AssistantToolTests(unittest.TestCase):
             result["busiest_hours"],
             [{"hour_label": "18:00", "total_trips": 30}],
         )
+
+    def test_monthly_revenue_sums_orders_and_finds_peak(self) -> None:
+        daily = pd.DataFrame(
+            {
+                "date": pd.to_datetime(
+                    ["2026-03-01", "2026-01-31", "2026-02-01", "2026-01-05"]
+                ),
+                "total_revenue": [50.0, 200.115, 500.8, 100.111],
+            }
+        )
+
+        result = _monthly_revenue_trend(daily)
+
+        self.assertEqual(
+            result["monthly_revenue"],
+            [
+                {"month": "January 2026", "total_revenue": 300.23},
+                {"month": "February 2026", "total_revenue": 500.8},
+                {"month": "March 2026", "total_revenue": 50.0},
+            ],
+        )
+        self.assertEqual(
+            result["highest_revenue_month"],
+            {"month": "February 2026", "total_revenue": 500.8},
+        )
+        self.assertIn("grouped by calendar month", result["calculation"])
+
+    def test_monthly_revenue_trend_returns_no_data_for_empty_input(self) -> None:
+        result = _monthly_revenue_trend(
+            pd.DataFrame(
+                {
+                    "date": pd.Series(dtype="datetime64[ns]"),
+                    "total_revenue": pd.Series(dtype="float64"),
+                }
+            )
+        )
+
+        self.assertEqual(result["status"], "no_data")
+        self.assertEqual(result["operation"], "monthly revenue trend")
+
+    def test_monthly_revenue_tool_is_registered_and_executes(self) -> None:
+        tool_names = {tool["function"]["name"] for tool in ANALYTICS_TOOLS}
+        self.assertIn("monthly_revenue_trend", tool_names)
+        tool = next(
+            tool
+            for tool in ANALYTICS_TOOLS
+            if tool["function"]["name"] == "monthly_revenue_trend"
+        )
+        self.assertIn("active dashboard filters", tool["function"]["description"])
+
+        result = execute_analytics_tool(
+            "monthly_revenue_trend",
+            {},
+            self.daily,
+            self.hourly,
+            self.zones,
+            self.hours,
+        )
+
+        self.assertEqual(
+            result["monthly_revenue"],
+            [{"month": "January 2026", "total_revenue": 550.0}],
+        )
+
+    def test_planner_routes_monthly_revenue_questions_to_monthly_tool(self) -> None:
+        self.assertIn("monthly revenue", _PLANNER_INSTRUCTIONS)
+        self.assertIn("revenue by month", _PLANNER_INSTRUCTIONS)
+        self.assertIn("monthly_revenue_trend", _PLANNER_INSTRUCTIONS)
+        self.assertIn("Prefer this tool over", _PLANNER_INSTRUCTIONS)
 
     def test_empty_data_and_unrecognized_arguments_are_safe(self) -> None:
         empty_result = execute_analytics_tool(
