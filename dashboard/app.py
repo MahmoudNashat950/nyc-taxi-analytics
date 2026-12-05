@@ -515,15 +515,30 @@ def _render_data_quality(
     )
 
 
-def _get_openai_api_key() -> str | None:
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+def _get_groq_api_key() -> str | None:
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
     if api_key:
         return api_key
     try:
-        secret = st.secrets.get("OPENAI_API_KEY")
+        secret = st.secrets.get("GROQ_API_KEY")
     except StreamlitSecretNotFoundError:
         return None
     return secret.strip() if isinstance(secret, str) and secret.strip() else None
+
+
+def _create_groq_client(api_key: str) -> OpenAI:
+    return OpenAI(
+        api_key=api_key,
+        base_url="https://api.groq.com/openai/v1",
+        timeout=30.0,
+    )
+
+
+def _get_groq_model() -> str:
+    return (
+        os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+        or "openai/gpt-oss-120b"
+    )
 
 
 def _render_assistant(
@@ -540,10 +555,10 @@ def _render_assistant(
         "Ask about trips, revenue, pickup geography, trends, KPIs, data quality, or the "
         "warehouse schema. Analytical answers use the current dashboard filters."
     )
-    api_key = _get_openai_api_key()
+    api_key = _get_groq_api_key()
     if not api_key:
         st.info(
-            "The AI Assistant is not configured. Set OPENAI_API_KEY in "
+            "The AI Assistant is not configured. Set GROQ_API_KEY in "
             "dashboard/.env or the Streamlit Community Cloud secrets, then restart "
             "the app. The dashboard remains available without it."
         )
@@ -576,13 +591,13 @@ def _render_assistant(
         answer = "Please keep questions under 1,200 characters."
     elif not api_key:
         answer = (
-            "I can't query the AI service until OPENAI_API_KEY is configured. "
+            "I can't query the AI service until GROQ_API_KEY is configured. "
             "Add it to dashboard/.env locally or Streamlit Community Cloud secrets."
         )
     else:
-        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+        model = _get_groq_model()
         conversation = st.session_state["ai_assistant_messages"][:-1]
-        client = OpenAI(api_key=api_key, timeout=30.0)
+        client = _create_groq_client(api_key)
         try:
             with st.spinner("Checking the warehouse data..."):
                 answer, evidence = ask_warehouse_assistant(
@@ -599,14 +614,14 @@ def _render_assistant(
                     full_hourly=hourly,
                 )
         except AuthenticationError:
-            answer = "OpenAI rejected the credentials. Check OPENAI_API_KEY and try again."
+            answer = "Groq rejected the credentials. Check GROQ_API_KEY and try again."
         except RateLimitError:
-            answer = "The OpenAI API rate limit was reached. Please try again later."
+            answer = "The Groq API rate limit was reached. Please try again later."
         except APIConnectionError:
-            answer = "The OpenAI API could not be reached. Check the network and try again."
+            answer = "The Groq API could not be reached. Check the network and try again."
         except APIError as exc:
             answer = (
-                f"The OpenAI API request failed ({type(exc).__name__}). "
+                f"The Groq API request failed ({type(exc).__name__}). "
                 "Please try again later."
             )
         except AssistantError as exc:

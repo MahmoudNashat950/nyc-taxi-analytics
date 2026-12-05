@@ -1,8 +1,15 @@
+import os
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import app as dashboard_app
 from dashboard.assistant import (
     AssistantError,
     ask_warehouse_assistant,
@@ -14,10 +21,12 @@ class _FakeCompletions:
     def __init__(self, tool_name: str) -> None:
         self.tool_name = tool_name
         self.calls = 0
+        self.last_request: dict[str, object] = {}
 
     def create(self, **kwargs: object) -> SimpleNamespace:
         self.calls += 1
         if "tools" in kwargs:
+            self.last_request = kwargs
             tool_call = SimpleNamespace(
                 function=SimpleNamespace(name=self.tool_name, arguments="{}")
             )
@@ -195,6 +204,60 @@ class AssistantToolTests(unittest.TestCase):
                 self.assertIn("verified evidence", answer)
                 self.assertEqual(evidence["status"], "ok")
                 self.assertEqual(client.chat.completions.calls, 2)
+
+    def test_groq_configuration_prefers_environment_then_streamlit_secrets(self) -> None:
+        with patch.dict(os.environ, {"GROQ_API_KEY": "environment-key"}):
+            self.assertEqual(dashboard_app._get_groq_api_key(), "environment-key")
+
+        with patch.dict(os.environ, {"GROQ_API_KEY": ""}):
+            with patch.object(
+                dashboard_app.st, "secrets", {"GROQ_API_KEY": "streamlit-key"}
+            ):
+                self.assertEqual(dashboard_app._get_groq_api_key(), "streamlit-key")
+
+        with patch.dict(os.environ, {"GROQ_API_KEY": ""}):
+            with patch.object(dashboard_app.st, "secrets", {}):
+                self.assertIsNone(dashboard_app._get_groq_api_key())
+
+    def test_groq_client_uses_openai_sdk_with_groq_endpoint(self) -> None:
+        with patch("app.OpenAI") as openai_sdk:
+            dashboard_app._create_groq_client("test-key")
+        openai_sdk.assert_called_once_with(
+            api_key="test-key",
+            base_url="https://api.groq.com/openai/v1",
+            timeout=30.0,
+        )
+
+    def test_groq_model_uses_configured_value_or_default(self) -> None:
+        with patch.dict(os.environ, {"GROQ_MODEL": "custom/model"}):
+            self.assertEqual(dashboard_app._get_groq_model(), "custom/model")
+        with patch.dict(os.environ, {"GROQ_MODEL": ""}):
+            self.assertEqual(
+                dashboard_app._get_groq_model(), "openai/gpt-oss-120b"
+            )
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(
+                dashboard_app._get_groq_model(), "openai/gpt-oss-120b"
+            )
+
+    def test_tool_request_uses_single_non_strict_groq_compatible_call(self) -> None:
+        client = _FakeClient("rank_boroughs_by_trips")
+        ask_warehouse_assistant(
+            client,
+            "openai/gpt-oss-120b",
+            "Which borough has the most trips?",
+            self.daily,
+            self.hourly,
+            self.zones,
+            self.hours,
+            "all dates, boroughs, and zones",
+        )
+        request = client.chat.completions.last_request
+        self.assertEqual(request["tool_choice"], "required")
+        self.assertIs(request["parallel_tool_calls"], False)
+        self.assertTrue(
+            all("strict" not in tool["function"] for tool in request["tools"])
+        )
 
 
 if __name__ == "__main__":

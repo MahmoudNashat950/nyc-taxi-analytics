@@ -122,7 +122,6 @@ def _tool(name: str, description: str, parameters: dict[str, Any]) -> dict[str, 
             "name": name,
             "description": description,
             "parameters": parameters,
-            "strict": True,
         },
     }
 

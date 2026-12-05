@@ -74,7 +74,8 @@ CSV data is loaded once per Streamlit process and cached with `st.cache_data`.
 
 ## AI Assistant
 
-The assistant uses the OpenAI API to select one predefined analytics operation.
+The assistant uses Groq's OpenAI-compatible API to select one predefined
+analytics operation.
 The app validates that function name and calculates results with read-only
 pandas aggregations over the loaded CSV DataFrames; it never executes
 model-generated SQL or Python. The model receives the actual table schema,
@@ -88,11 +89,12 @@ warehouse structure. Data questions follow the active date/borough/zone filters;
 schema and data-quality questions describe the complete exports.
 
 For local development, copy `dashboard/.env.example` to `dashboard/.env` and
-set `OPENAI_API_KEY`. `OPENAI_MODEL` is optional and defaults to `gpt-4o-mini`.
-The app reads the environment variable first and also accepts the same key from
-Streamlit secrets for Community Cloud. `.env` is ignored by Git; never commit a
-real key. Without a configured key, the dashboard still works and the assistant
-shows a setup message.
+set `GROQ_API_KEY`. `GROQ_MODEL` is optional and defaults to
+`openai/gpt-oss-120b`. The app uses the OpenAI Python SDK with Groq's compatible
+API endpoint. It reads the environment variable first and also accepts the same
+key from Streamlit secrets for Community Cloud. `.env` is ignored by Git; never
+commit a real key. Without a configured key, the dashboard still works and the
+assistant shows a setup message.
 
 ## Installation
 
@@ -138,7 +140,7 @@ rendering partial or misleading results.
 3. Configure the app to install `dashboard/requirements.txt` as its dependency
    file (or mirror these dashboard dependencies in the repository-root
    `requirements.txt` if the deployment setup only reads a root-level file).
-4. In the app's **Secrets** settings, add `OPENAI_API_KEY = "your-key"` and,
-   optionally, `OPENAI_MODEL = "gpt-4o-mini"`. Do not add secrets to Git.
+4. In the app's **Secrets** settings, add `GROQ_API_KEY = "your-groq-key"` and,
+   optionally, `GROQ_MODEL = "openai/gpt-oss-120b"`. Do not add secrets to Git.
 5. Deploy. The dashboard reads its bundled CSV exports; only the optional AI
-   Assistant requires the OpenAI API credential.
+   Assistant requires the Groq API credential.
